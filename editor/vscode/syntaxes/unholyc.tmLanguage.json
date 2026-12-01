@@ -1,0 +1,164 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "UnHolyC",
+  "scopeName": "source.unholyc",
+  "fileTypes": ["uhc", "uhh"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#preprocessor" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#declarations" },
+    { "include": "#keywords" },
+    { "include": "#identifiers" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.unholyc",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.unholyc",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "preprocessor": {
+      "patterns": [
+        {
+          "match": "(#\\s*include)\\s*(<[^>]*>|\"[^\"]*\")",
+          "captures": {
+            "1": { "name": "keyword.control.directive.include.unholyc" },
+            "2": { "name": "string.quoted.other.include.unholyc" }
+          }
+        },
+        {
+          "name": "keyword.control.directive.unholyc",
+          "match": "#\\s*[A-Za-z_][A-Za-z0-9_]*"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.unholyc",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            { "name": "constant.character.escape.unholyc", "match": "\\\\." }
+          ]
+        },
+        {
+          "name": "string.quoted.single.unholyc",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            { "name": "constant.character.escape.unholyc", "match": "\\\\." }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.unholyc",
+          "match": "\\b0[xX][0-9a-fA-F]+[uUlL]*\\b"
+        },
+        {
+          "name": "constant.numeric.float.unholyc",
+          "match": "\\b\\d+\\.\\d*(?:[eE][+-]?\\d+)?[fFlLuU]*|(?<![\\w.])\\.\\d+(?:[eE][+-]?\\d+)?[fFlLuU]*|\\b\\d+[eE][+-]?\\d+[fFlLuU]*"
+        },
+        {
+          "name": "constant.numeric.integer.unholyc",
+          "match": "\\b\\d+[fFlLuU]*\\b"
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(struct|union|enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.other.unholyc" },
+            "2": { "name": "entity.name.type.struct.unholyc" }
+          }
+        },
+        {
+          "match": "\\b(namespace)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.other.unholyc" },
+            "2": { "name": "entity.name.namespace.unholyc" }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.unholyc",
+          "match": "\\b(if|else|for|while|do|switch|case|default|break|continue|return|goto)\\b"
+        },
+        {
+          "name": "storage.modifier.unholyc",
+          "match": "\\b(static|extern|inline|volatile|const|register|auto|constexpr|mutable|explicit|virtual|override|final|unused|deprecated|public|private|protected|friend)\\b"
+        },
+        {
+          "name": "keyword.other.unholyc",
+          "match": "\\b(struct|union|enum|class|typedef|namespace|lambda|self|template|typename|using|sizeof|alignof|decltype|new|delete|operator)\\b"
+        },
+        {
+          "name": "storage.type.built-in.unholyc",
+          "match": "\\b(void|int|char|short|long|float|double|unsigned|signed|bool|size_t|ptrdiff_t|intptr_t|uintptr_t|U0|U8|U16|U32|U64|I8|I16|I32|I64|F32|F64|F128)\\b"
+        },
+        {
+          "name": "constant.language.unholyc",
+          "match": "\\b(true|false|NULL|nullptr|TRUE|FALSE)\\b"
+        }
+      ]
+    },
+    "identifiers": {
+      "patterns": [
+        {
+          "name": "entity.name.namespace.unholyc",
+          "match": "\\b[A-Z][A-Za-z0-9_]*(?=\\.)"
+        },
+        {
+          "name": "entity.name.function.unholyc",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\()"
+        },
+        {
+          "name": "constant.other.macro.unholyc",
+          "match": "\\b[A-Z][A-Z0-9]*_[A-Z0-9_]*\\b"
+        },
+        {
+          "name": "entity.name.type.struct.unholyc",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        },
+        {
+          "name": "storage.type.unholyc",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*_t\\b"
+        },
+        {
+          "name": "variable.other.unholyc",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.unholyc",
+          "match": "::|->|[+\\-*/^%=<>!~|&?:.]"
+        },
+        {
+          "name": "punctuation.unholyc",
+          "match": "[\\[\\](){};,]"
+        }
+      ]
+    }
+  }
+}

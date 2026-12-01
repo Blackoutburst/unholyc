@@ -1,0 +1,56 @@
+{
+  "name": "unholyc",
+  "displayName": "UnHolyC",
+  "description": "Syntax highlighting for UnHolyC (.uhc / .uhh)",
+  "version": "0.1.0",
+  "publisher": "blackoutburst",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.70.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "unholyc",
+        "aliases": [
+          "UnHolyC",
+          "unholyc",
+          "uhc"
+        ],
+        "extensions": [
+          ".uhc",
+          ".uhh"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "unholyc",
+        "scopeName": "source.unholyc",
+        "path": "./syntaxes/unholyc.tmLanguage.json"
+      }
+    ],
+    "configurationDefaults": {
+      "editor.tokenColorCustomizations": {
+        "textMateRules": [
+          {
+            "scope": "entity.name.namespace.unholyc",
+            "settings": {
+              "foreground": "#ff772e"
+            }
+          },
+          {
+            "scope": "entity.name.type.struct.unholyc",
+            "settings": {
+              "foreground": "#b9d918"
+            }
+          }
+        ]
+      }
+    }
+  }
+}
