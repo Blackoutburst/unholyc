@@ -2412,6 +2412,7 @@ static void forEachFile(const fs::path& dir, const fs::path& skipDir, Fn fn) {
 
 int main(int argc, char* argv[]) {
     std::vector<fs::path>    includeDirs;
+    std::vector<fs::path>    userIncludeDirs; // -I dirs only, not the stdlib prefix
     std::vector<std::string> positional;
     std::vector<std::string> compilerFlags;
     std::string outputBinary;
@@ -2447,6 +2448,7 @@ int main(int argc, char* argv[]) {
                 std::cerr << "Warning: -I path is not a directory: " << dir << "\n";
             } else {
                 includeDirs.push_back(dir);
+                userIncludeDirs.push_back(dir);
             }
         } else if (arg.size() >= 2 && arg[0] == '-' && arg[1] == 'L') {
             std::string dirStr = arg.substr(2);
@@ -2604,6 +2606,8 @@ int main(int argc, char* argv[]) {
         ".c", ".cpp", ".cc", ".h", ".hpp", ".hh"
     };
 
+    std::unordered_set<std::string> writtenOutputs;
+
     forEachFile(inRoot, outRoot, [&](const fs::path& path) {
         if (!singleInputFile.empty() && path != singleInputFile) return;
         auto ext     = path.extension().string();
@@ -2611,6 +2615,7 @@ int main(int argc, char* argv[]) {
 
         auto outPath = relativeOutputPath(path, inRoot, outRoot);
         fs::create_directories(outPath.parent_path());
+        writtenOutputs.insert(outPath.lexically_normal().string());
 
         if (ext == ".uhc" || ext == ".uhh") {
             auto src      = readFile(path.string());
@@ -2624,6 +2629,31 @@ int main(int argc, char* argv[]) {
             if (verbose) std::cout << path.string() << "  ->  " << outPath.string() << " (copied)\n";
         }
     });
+
+    // Transpile .uhh headers from user -I dirs into the output tree, keeping their
+    // path relative to the include dir, so `#include "a/b.uhh"` (rewritten to
+    // "a/b.hh") resolves against the output root. Headers already produced from
+    // the input tree win over same-named ones from include dirs.
+    for (auto& incDir : userIncludeDirs) {
+        fs::path incRoot = fs::canonical(incDir);
+        forEachFile(incRoot, outRoot, [&](const fs::path& path) {
+            if (path.extension() != ".uhh") return;
+            auto outPath = relativeOutputPath(path, incRoot, outRoot);
+            auto key     = outPath.lexically_normal().string();
+            if (writtenOutputs.count(key)) {
+                if (verbose) std::cout << path.string() << "  (skipped, " << outPath.string() << " already generated)\n";
+                return;
+            }
+            writtenOutputs.insert(key);
+            fs::create_directories(outPath.parent_path());
+            auto src      = readFile(path.string());
+            auto tokens   = Lexer(src).tokenize();
+            auto fileInfo = collectNSInfo(tokens);
+            auto output   = transpile(tokens, globalNS, fileInfo, globalUserToStringNS, globalLambdas);
+            writeFile(outPath.string(), output);
+            if (verbose) std::cout << path.string() << "  ->  " << outPath.string() << "\n";
+        });
+    }
 
     if (!driverMode)
         return 0;
