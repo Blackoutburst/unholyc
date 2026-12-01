@@ -179,6 +179,8 @@ unholyc <input_dir> <output_dir> [-I<include_dir> ...]
 
 Both `-Ipath` and `-I path` (space) forms are accepted for `-I` and `-L`.
 
+Generated `.cc` / `.hh` files carry `#line` directives, so C++ compiler errors point at the original `.uhc` / `.uhh` line (path relative to the working directory, absolute if outside it). While emitting, each source line break leaves a `\x01<line>\x02` marker; `resolveLineMarkers()` turns a marker into `#line` only where injected code has shifted output lines, and drops it otherwise.
+
 ```
 unholyc --version
 ```

@@ -994,6 +994,59 @@ class Transpiler {
     std::ostringstream out;
     std::ostringstream preamble;
 
+    // Source file named in #line directives so C++ compiler errors point at the .uhc/.uhh
+    // line. Empty → no directives.
+    std::string sourceName;
+
+    // While emitting, every source line break gets a marker `\x01<line>\x02` placed at the
+    // start of the next output line. resolveLineMarkers() turns a marker into a #line
+    // directive only where the generated line no longer matches the source line.
+    static constexpr char LINE_MARK_BEGIN = '\x01';
+    static constexpr char LINE_MARK_END   = '\x02';
+
+    void emitWhitespace(const Token& ws, int nextLine) {
+        size_t nl = ws.value.rfind('\n');
+        if (sourceName.empty() || nl == std::string::npos) { out << ws.value; return; }
+        out << ws.value.substr(0, nl + 1)
+            << LINE_MARK_BEGIN << nextLine << LINE_MARK_END
+            << ws.value.substr(nl + 1);
+    }
+
+    static std::string lineDirective(int line, const std::string& file) {
+        std::string esc;
+        for (char c : file) {
+            if (c == '\\' || c == '"') esc += '\\';
+            esc += c;
+        }
+        return "#line " + std::to_string(line) + " \"" + esc + "\"\n";
+    }
+
+    std::string resolveLineMarkers(const std::string& in) const {
+        std::string res;
+        res.reserve(in.size() + in.size() / 8);
+        int  cur       = 1;    // presumed source line of the output line being written
+        bool lineStart = true;
+        for (size_t k = 0; k < in.size(); k++) {
+            char c = in[k];
+            if (c == LINE_MARK_BEGIN) {
+                size_t e = in.find(LINE_MARK_END, k + 1);
+                if (e == std::string::npos) continue; // stray byte; drop it
+                int want = std::atoi(in.substr(k + 1, e - k - 1).c_str());
+                k = e;
+                if (want == cur) continue;
+                if (!lineStart) res += '\n';
+                res += lineDirective(want, sourceName);
+                cur       = want;
+                lineStart = true;
+                continue;
+            }
+            res += c;
+            if (c == '\n') { cur++; lineStart = true; }
+            else lineStart = false;
+        }
+        return res;
+    }
+
     std::unordered_map<std::string, LambdaReg> lambdaRegistry;
 
     // Template typename patches: insert ", typename Block" at template > offset.
@@ -1615,7 +1668,14 @@ class Transpiler {
         // template<...> headers for the others, placed at the first token of the declaration.
         for (auto& h : headerPatches) {
             size_t at = h.offset;
-            while (at < outStr.size() && std::isspace((unsigned char)outStr[at])) at++;
+            while (at < outStr.size()) {
+                if (std::isspace((unsigned char)outStr[at])) { at++; continue; }
+                if (outStr[at] == LINE_MARK_BEGIN) {
+                    size_t e = outStr.find(LINE_MARK_END, at);
+                    if (e != std::string::npos) { at = e + 1; continue; }
+                }
+                break;
+            }
             patches.push_back({at, h.text + "> "});
         }
 
@@ -1693,8 +1753,10 @@ public:
                const std::unordered_set<std::string>& ns,
                const std::unordered_map<std::string, NSInfo>& fileInfo,
                const std::unordered_set<std::string>& globalUserToString,
-               const std::unordered_map<std::string, LambdaReg>& externalLambdas = {})
-        : tokens(toks), namespaces(ns), fileNSInfo(fileInfo), globalUserToStringNS(globalUserToString) {
+               const std::unordered_map<std::string, LambdaReg>& externalLambdas = {},
+               const std::string& srcName = "")
+        : tokens(toks), namespaces(ns), fileNSInfo(fileInfo), globalUserToStringNS(globalUserToString),
+          sourceName(srcName) {
         lambdaRegistry = externalLambdas;
     }
 
@@ -1849,7 +1911,15 @@ public:
 
                             {
                                 std::string argsSoFar = out.str().substr(outLenAtArgStart + 1);
-                                bool hasArgs = argsSoFar.find_first_not_of(" \t\r\n") != std::string::npos;
+                                bool hasArgs = false;
+                                for (size_t a = 0; a < argsSoFar.size(); a++) {
+                                    char ac = argsSoFar[a];
+                                    if (ac == LINE_MARK_BEGIN) {
+                                        size_t e = argsSoFar.find(LINE_MARK_END, a);
+                                        if (e != std::string::npos) { a = e; continue; }
+                                    }
+                                    if (!std::isspace((unsigned char)ac)) { hasArgs = true; break; }
+                                }
                                 if (hasArgs) out << ", ";
                             }
 
@@ -1977,7 +2047,11 @@ public:
                     else if (tok.value == ">" && declAngleDepth > 0)
                         declAngleDepth--;
                 }
-                out << tok.value;
+                if (tok.type == TK::OTHER && !tok.value.empty() &&
+                    std::isspace((unsigned char)tok.value[0]))
+                    emitWhitespace(tok, i + 1 < tokens.size() ? tokens[i + 1].line : tok.line + 1);
+                else
+                    out << tok.value;
                 if (tok.type == TK::SEMICOLON) {
                     // `U0 f(I32 a);` is a prototype: the next { is not its body.
                     if (parenDepth == 0 && !inFunctionBody) pendingFuncForBrace.clear();
@@ -2326,6 +2400,8 @@ public:
         }
 
         std::string outStr = applyPatches(out.str());
+        if (!sourceName.empty())
+            outStr = lineDirective(1, sourceName) + resolveLineMarkers(outStr);
 
         emitSwizzleHelpers(preamble);
 
@@ -2340,9 +2416,11 @@ std::string transpile(const std::vector<Token>& tokens,
                       const std::unordered_set<std::string>& namespaces,
                       const std::unordered_map<std::string, NSInfo>& fileNSInfo,
                       const std::unordered_set<std::string>& globalUserToStringNS,
-                      const std::unordered_map<std::string, LambdaReg>& externalLambdas = {}) {
+                      const std::unordered_map<std::string, LambdaReg>& externalLambdas = {},
+                      const std::string& sourceName = "") {
     auto processed = injectImplicitSemicolons(tokens);
-    return Transpiler(processed, namespaces, fileNSInfo, globalUserToStringNS, externalLambdas).run();
+    return Transpiler(processed, namespaces, fileNSInfo, globalUserToStringNS, externalLambdas,
+                      sourceName).run();
 }
 
 static std::string readFile(const std::string& path) {
@@ -2355,6 +2433,16 @@ static void writeFile(const std::string& path, const std::string& content) {
     std::ofstream f(path, std::ios::binary);
     if (!f) { std::cerr << "Error: cannot write " << path << "\n"; std::exit(1); }
     f << content;
+}
+
+// Path written into #line directives: relative to the working directory when possible,
+// so compiler errors are clickable from the terminal that ran unholyc.
+static std::string lineDirectiveName(const fs::path& p) {
+    std::error_code ec;
+    fs::path rel = fs::proximate(p, ec);
+    if (ec || rel.empty() || *rel.begin() == "..")
+        return fs::absolute(p, ec).generic_string(); // outside the working directory
+    return rel.generic_string();
 }
 
 static fs::path relativeOutputPath(const fs::path& file, const fs::path& inRoot, const fs::path& outRoot) {
@@ -2621,7 +2709,8 @@ int main(int argc, char* argv[]) {
             auto src      = readFile(path.string());
             auto tokens   = Lexer(src).tokenize();
             auto fileInfo = collectNSInfo(tokens);
-            auto output   = transpile(tokens, globalNS, fileInfo, globalUserToStringNS, globalLambdas);
+            auto output   = transpile(tokens, globalNS, fileInfo, globalUserToStringNS, globalLambdas,
+                                      lineDirectiveName(path));
             writeFile(outPath.string(), output);
             if (verbose) std::cout << path.string() << "  ->  " << outPath.string() << "\n";
         } else {
@@ -2649,7 +2738,8 @@ int main(int argc, char* argv[]) {
             auto src      = readFile(path.string());
             auto tokens   = Lexer(src).tokenize();
             auto fileInfo = collectNSInfo(tokens);
-            auto output   = transpile(tokens, globalNS, fileInfo, globalUserToStringNS, globalLambdas);
+            auto output   = transpile(tokens, globalNS, fileInfo, globalUserToStringNS, globalLambdas,
+                                      lineDirectiveName(path));
             writeFile(outPath.string(), output);
             if (verbose) std::cout << path.string() << "  ->  " << outPath.string() << "\n";
         });
