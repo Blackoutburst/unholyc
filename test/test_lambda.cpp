@@ -43,8 +43,8 @@ TEST_CASE("filter keeps matching elements", "[lambda]") {
     auto nums = makeList({1, 2, 3, 4, 5});
     auto evens = filter(nums, [](int n) -> unsigned char { return n % 2 == 0; });
     REQUIRE(List::size(evens) == 2);
-    CHECK(*List::get(evens, 0) == 2);
-    CHECK(*List::get(evens, 1) == 4);
+    CHECK(List::get(evens, 0) == 2);
+    CHECK(List::get(evens, 1) == 4);
 }
 
 TEST_CASE("filter all match", "[lambda]") {
@@ -64,15 +64,15 @@ TEST_CASE("filter captures local variable (predicate)", "[lambda]") {
     int threshold = 3;
     auto big = filter(nums, [&](int n) -> unsigned char { return n > threshold; });
     REQUIRE(List::size(big) == 3);
-    CHECK(*List::get(big, 0) == 4);
+    CHECK(List::get(big, 0) == 4);
 }
 
 TEST_CASE("map transforms each element", "[lambda]") {
     auto nums = makeList({1, 2, 3, 4, 5});
     auto doubled = map(nums, [](int n) -> int { return n * 2; });
     REQUIRE(List::size(doubled) == 5);
-    CHECK(*List::get(doubled, 0) == 2);
-    CHECK(*List::get(doubled, 4) == 10);
+    CHECK(List::get(doubled, 0) == 2);
+    CHECK(List::get(doubled, 4) == 10);
 }
 
 TEST_CASE("map preserves size", "[lambda]") {
@@ -85,8 +85,8 @@ TEST_CASE("map captures local variable", "[lambda]") {
     auto nums = makeList({1, 2, 3});
     int factor = 10;
     auto scaled = map(nums, [&](int n) -> int { return n * factor; });
-    CHECK(*List::get(scaled, 0) == 10);
-    CHECK(*List::get(scaled, 2) == 30);
+    CHECK(List::get(scaled, 0) == 10);
+    CHECK(List::get(scaled, 2) == 30);
 }
 
 TEST_CASE("map on empty returns empty", "[lambda]") {
@@ -100,7 +100,7 @@ TEST_CASE("chained filter then map", "[lambda]") {
     auto evens  = filter(nums,  [](int n) -> unsigned char { return n % 2 == 0; });
     auto scaled = map(evens, [](int n) -> int { return n * 10; });
     REQUIRE(List::size(scaled) == 3);
-    CHECK(*List::get(scaled, 0) == 20);
-    CHECK(*List::get(scaled, 1) == 40);
-    CHECK(*List::get(scaled, 2) == 60);
+    CHECK(List::get(scaled, 0) == 20);
+    CHECK(List::get(scaled, 1) == 40);
+    CHECK(List::get(scaled, 2) == 60);
 }

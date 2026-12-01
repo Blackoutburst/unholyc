@@ -11,13 +11,12 @@ namespace Stack {
     }
 
     I32 pop(Stack s) {
-        I32* top = List.last(s.data)
-        I32 val = *top
+        I32 val = List.last(s.data)
         List.removeAt(s.data, (I32)List.size(s.data) - 1)
         return val
     }
 
-    I32* peek(Stack s) {
+    I32 peek(Stack s) {
         return List.last(s.data)
     }
 
@@ -34,11 +33,11 @@ I32 main() {
     Stack.push(s, 30)
 
     Log.info("size = %llu", Stack.size(s))
-    Log.info("peek = %d",   *Stack.peek(s))
+    Log.info("peek = %d",   Stack.peek(s))
 
     I32 top = Stack.pop(s)
     Log.info("pop  = %d", top)
-    Log.info("peek = %d", *Stack.peek(s))
+    Log.info("peek = %d", Stack.peek(s))
 
     while (Stack.size(s) > 0) {
         Log.info("pop = %d", Stack.pop(s))
