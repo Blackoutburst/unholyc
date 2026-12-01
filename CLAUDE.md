@@ -17,6 +17,7 @@ uhcstd/              Standard library (io, math, network, std)
 graphics/            Vulkan-based graphics library
 examples/            Runnable examples covering language + stdlib features
 docgen/              Node.js doc generator for uhclang.org
+editor/              Editor integrations (litexl/ plugins, language-server.md design notes)
 dist/                Build output — do not edit manually
   bin/               Transpiler binary (unholyc.exe / unholyc)
   include/           Compiled headers (.hh)
