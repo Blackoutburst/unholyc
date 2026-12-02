@@ -2744,6 +2744,20 @@ int main(int argc, char* argv[]) {
             writeFile(outPath.string(), output);
             if (verbose) std::cout << path.string() << "  ->  " << outPath.string() << "\n";
         } else {
+            // A .cc / .hh next to a .uhc / .uhh of the same name is that file's output
+            // from an earlier run (e.g. `unholyc src/ src/`): it is regenerated, and
+            // copying the stale one could overwrite the fresh output.
+            if (ext == ".cc" || ext == ".hh") {
+                fs::path twin = path;
+                twin.replace_extension(ext == ".cc" ? ".uhc" : ".uhh");
+                if (fs::exists(twin)) {
+                    if (verbose) std::cout << path.string() << "  (skipped, generated from " << twin.filename().string() << ")\n";
+                    return;
+                }
+            }
+            // Output dir == input dir: the file is already where it belongs.
+            std::error_code ec;
+            if (fs::exists(outPath) && fs::equivalent(path, outPath, ec)) return;
             fs::copy_file(path, outPath, fs::copy_options::overwrite_existing);
             if (verbose) std::cout << path.string() << "  ->  " << outPath.string() << " (copied)\n";
         }

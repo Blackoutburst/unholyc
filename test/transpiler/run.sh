@@ -51,6 +51,23 @@ run_test rewrites
 run_test stdlib
 run_test brace_styles
 
+# Transpile-only into the source directory, twice: the second run sees the first
+# run's .cc / .hh next to the sources and must neither crash nor copy them.
+printf "%-20s " "same_dir_output"
+SAME_DIR=$(mktemp -d)
+cp "$TESTS_DIR/brace_styles/"*.uh[ch] "$SAME_DIR/"
+if "$UHC" "$SAME_DIR" "$SAME_DIR" >/dev/null 2>&1 &&
+   "$UHC" "$SAME_DIR" "$SAME_DIR" >/dev/null 2>&1 &&
+   [ -s "$SAME_DIR/main.cc" ] && [ -s "$SAME_DIR/helpers.hh" ]; then
+    echo "PASS"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL"
+    ERRORS+=("same_dir_output: unholyc <dir> <same dir> failed on re-run")
+    FAIL=$((FAIL + 1))
+fi
+rm -rf "$SAME_DIR"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 
