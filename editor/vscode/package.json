@@ -1,16 +1,23 @@
 {
   "name": "unholyc",
   "displayName": "UnHolyC",
-  "description": "Syntax highlighting for UnHolyC (.uhc / .uhh)",
-  "version": "0.1.0",
+  "description": "UnHolyC (.uhc / .uhh): syntax highlighting, completion, hover, go to definition and compiler errors",
+  "version": "0.2.0",
   "publisher": "blackoutburst",
   "license": "MIT",
   "engines": {
-    "vscode": "^1.70.0"
+    "vscode": "^1.82.0"
   },
   "categories": [
     "Programming Languages"
   ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:unholyc"
+  ],
+  "dependencies": {
+    "vscode-languageclient": "9.0.1"
+  },
   "contributes": {
     "languages": [
       {
@@ -50,6 +57,35 @@
             }
           }
         ]
+      }
+    },
+    "commands": [
+      {
+        "command": "unholyc.restartServer",
+        "title": "UnHolyC: Restart Language Server"
+      }
+    ],
+    "configuration": {
+      "title": "UnHolyC",
+      "properties": {
+        "unholyc.serverPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the unholyc binary. Empty: $UHC_HOME/bin, ~/.local/bin, /usr/local/bin, then PATH."
+        },
+        "unholyc.compilerArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Extra flags for the `c++ -fsyntax-only` check behind diagnostics (e.g. -I paths, -D defines)."
+        },
+        "unholyc.cxx": {
+          "type": "string",
+          "default": "",
+          "description": "C++ compiler used for diagnostics. Empty: $CXX, else c++."
+        }
       }
     }
   }

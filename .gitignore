@@ -32,3 +32,5 @@ test/transpiler/**/_run.log
 test/transpiler/**/_bin
 
 mcp/node_modules
+
+editor/vscode/node_modules

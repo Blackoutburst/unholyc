@@ -55,3 +55,51 @@ output map each C++ line back to its source line, which drives the cursor sync.
 
 Note: the transpiler does not validate UnholyC syntax, so invalid code usually still
 produces C++. Errors show up when that C++ is compiled.
+
+## `lsp_unholyc.lua`: language server
+
+Registers `unholyc --lsp` with the community [`lsp`](https://github.com/lite-xl/lite-xl-lsp)
+plugin:
+
+- **Completion**: `Log.` lists the members of `Log`, `c.` lists the fields of `c`'s type,
+  bare words list namespaces, functions, structs, enumerators, UHC types and keywords.
+  Covers the project's `.uhc`/`.uhh` files and the installed stdlib, with `///` docs.
+- **Hover**: signature and doc of the symbol under the cursor.
+- **Go to definition**: Cmd+click (macOS) / Ctrl+click, or F12. Jumps to the declaration
+  and the implementation. (The `lsp` plugin's own `alt+d` does not fire on macOS.)
+- **Diagnostics**: while you type (about 0.6 s after you stop) and on save, the project is
+  transpiled with your unsaved buffer and the generated C++ is checked with
+  `c++ -fsyntax-only`. Errors show on the right `.uhc`/`.uhh` line. Needs `lintplus`.
+
+### Install
+
+1. Install the `lsp` plugin, its `widget` library, and `lintplus` (the `lsp` plugin
+   draws errors only through lintplus), either with
+   [lpm](https://github.com/lite-xl/lite-xl-plugin-manager) (`lpm install lsp lintplus`) or by hand:
+
+   ```sh
+   git clone https://github.com/lite-xl/lite-xl-lsp     ~/.config/lite-xl/plugins/lsp
+   git clone https://github.com/lite-xl/lite-xl-widgets ~/.config/lite-xl/libraries/widget
+   git clone https://github.com/liquidev/lintplus       ~/.config/lite-xl/plugins/lintplus
+   ```
+
+2. Link the server registration (and the syntax plugin, if not done yet):
+
+   ```sh
+   ln -s "$PWD/editor/litexl/lsp_unholyc.lua"      ~/.config/lite-xl/plugins/
+   ln -s "$PWD/editor/litexl/language_unholyc.lua" ~/.config/lite-xl/plugins/
+   ```
+
+3. Make sure `unholyc` is installed (`bash install.sh`): the server ships in the same binary,
+   and `install.sh` also installs the stdlib sources it reads.
+
+Restart Lite XL and open a `.uhc` file.
+
+### Configuration
+
+```lua
+local config = require "core.config"
+config.plugins.lsp_unholyc.command       = "/path/to/unholyc"        -- default: auto-detect
+config.plugins.lsp_unholyc.compiler_args = { "-I/opt/include" }      -- extra flags for diagnostics
+config.plugins.lsp_unholyc.cxx           = "clang++"                 -- default: $CXX or c++
+```
