@@ -122,6 +122,22 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
         out.insert(out.begin() + lastReal + 1, semi);
     };
 
+    // `]` closing a C++11 attribute `[[...]]` (prefix of the next declaration), as
+    // opposed to a subscript like `a[b[1]]`: its matching `[` is directly followed by another `[`.
+    auto isAttrClose = [&](int idx) -> bool {
+        if (idx < 1 || out[idx].type != TK::OTHER || out[idx].value != "]") return false;
+        if (out[idx - 1].type != TK::OTHER || out[idx - 1].value != "]") return false;
+        int depth = 0;
+        for (int k = idx; k >= 0; k--) {
+            if (out[k].type != TK::OTHER) continue;
+            if (out[k].value == "]") depth++;
+            else if (out[k].value == "[" && --depth == 0)
+                return k + 1 < (int)out.size() && out[k + 1].type == TK::OTHER &&
+                       out[k + 1].value == "[";
+        }
+        return false;
+    };
+
     auto qualifies = [&](int idx) -> bool {
         if (idx < 0) return false;
         // Never inject inside parentheses (multi-line function args, casts, etc.)
@@ -139,7 +155,8 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
             default:
                 // Array subscript closer ] and post-increment/decrement end a statement
                 return t.type == TK::OTHER &&
-                       (t.value == "]" || t.value == "++" || t.value == "--");
+                       ((t.value == "]" && !isAttrClose(idx)) ||
+                        t.value == "++" || t.value == "--");
         }
     };
 
@@ -296,7 +313,7 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
                 prev.type == TK::STRING ||
                 prev.type == TK::CHAR_LIT ||
                 prev.type == TK::RBRACE ||
-                (prev.type == TK::OTHER && prev.value == "]") ||
+                (prev.type == TK::OTHER && prev.value == "]" && !isAttrClose(lastReal)) ||
                 (prev.type == TK::RPAREN && !lastRParenWasCF) ||
                 (prev.type == TK::IDENT &&
                  !STMT_START_KW.count(prev.value) &&

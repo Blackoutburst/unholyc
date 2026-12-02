@@ -64,6 +64,12 @@ static I32 attrInc(I32 x) { return x + 1 }
 U0 attrNoReturn() __attribute__((noreturn))
 U0 attrNoReturn() { exit(1) }
 
+// C++11 attributes: `[[...]]` prefixes the declaration (same line or next line)
+[[noreturn]] U0 attrHalt() { exit(1) }
+
+[[nodiscard]]
+static I32 attrTwo() { return 2 }
+
 // Inline asm: `volatile` after `asm` must not start a new statement
 U0 asmBarrier() {
     asm volatile ("" ::: "memory")
@@ -74,6 +80,14 @@ U0 asmBarrier() {
 I32 main() {
     asmBarrier()
     __attribute__((unused)) I32 attrLocal = 0
+    [[maybe_unused]] I32 attrLocal2 = 0
+    I32 attrIdx[2] = { 1, 0 }
+    I32 attrArr[2] = { 5, 6 }
+    I32 attrSub = attrArr[attrIdx[1]]
+    if (attrSub != 5 || attrTwo() != 2) {
+        printf("FAIL [[attributes]]\n")
+        return 1
+    }
     if (attrInc((I32)attrMarker[0]) != 8 || attrBuf[0] != 0) {
         printf("FAIL attributes\n")
         return 1
