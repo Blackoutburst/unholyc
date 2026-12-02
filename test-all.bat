@@ -23,6 +23,12 @@ echo === Transpiler feature tests ===
 bash test\transpiler\run.sh
 if %ERRORLEVEL% neq 0 set FAIL=1
 
+:: ── Language server tests ───────────────────────────────────────────────────
+echo.
+echo === Language server tests ===
+python test\lsp\run.py
+if %ERRORLEVEL% neq 0 set FAIL=1
+
 :: ── Summary ───────────────────────────────────────────────────────────────────
 echo.
 if %FAIL% equ 0 (

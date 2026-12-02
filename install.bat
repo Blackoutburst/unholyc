@@ -22,6 +22,12 @@ copy /y "dist\bin\unholyc.exe" "%PREFIX%\bin\unholyc.exe"
 
 xcopy /e /y /q "dist\include\" "%PREFIX%\include\"
 
+rem stdlib .uhh sources for the language server (unholyc --lsp)
+if exist "dist\share\unholyc" (
+    if exist "%PREFIX%\share\unholyc" rmdir /s /q "%PREFIX%\share\unholyc"
+    xcopy /e /i /y /q "dist\share\unholyc" "%PREFIX%\share\unholyc\"
+)
+
 copy /y "dist\lib\libuhc.a" "%PREFIX%\lib\libuhc.a"
 if exist "dist\lib\libuhcgraphics.a" (
     copy /y "dist\lib\libuhcgraphics.a" "%PREFIX%\lib\libuhcgraphics.a"

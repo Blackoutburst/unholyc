@@ -23,5 +23,13 @@ find "$OUT" -name "*.hh" | while read f; do
     cp "$f" "$DIST/include/$(basename "$f")"
 done
 
+# UHC sources of the public headers, for the language server (completion, hover,
+# go-to-definition show UHC signatures and /// docs instead of generated C++)
+rm -rf "$DIST/share/unholyc/src"
+find uhcstd -name "*.uhh" | while read f; do
+    mkdir -p "$DIST/share/unholyc/src/$(dirname "${f#uhcstd/}")"
+    cp "$f" "$DIST/share/unholyc/src/${f#uhcstd/}"
+done
+
 rm -rf "$OUT"
 echo "uhcstd -> $DIST"

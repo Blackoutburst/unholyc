@@ -26,6 +26,15 @@ else
     FAIL=$((FAIL + 1))
 fi
 
+# ── Language server tests ────────────────────────────────────────────────────
+echo ""
+echo "=== Language server tests ==="
+if python3 test/lsp/run.py; then
+    PASS=$((PASS + 1))
+else
+    FAIL=$((FAIL + 1))
+fi
+
 # ── Summary ───────────────────────────────────────────────────────────────────
 echo ""
 if [ $FAIL -eq 0 ]; then

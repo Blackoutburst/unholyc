@@ -22,5 +22,14 @@ for /r "%OUT%" %%f in (*.hh) do (
     copy "%%f" "%DIST%\include\%%~nxf" >nul
 )
 
+rem UHC sources of the public headers, for the language server
+if exist "%DIST%\share\unholyc\src" rmdir /s /q "%DIST%\share\unholyc\src"
+for /r uhcstd %%f in (*.uhh) do (
+    set "REL=%%~dpf"
+    set "REL=!REL:%CD%\uhcstd\=!"
+    mkdir "%DIST%\share\unholyc\src\!REL!" 2>nul
+    copy "%%f" "%DIST%\share\unholyc\src\!REL!%%~nxf" >nul
+)
+
 rmdir /s /q "%OUT%"
 echo uhcstd -^> %DIST%

@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""End-to-end test of `unholyc --lsp`: a scripted LSP client (stdlib only).
+
+Usage: python3 test/lsp/run.py [path/to/unholyc]   (default: unholyc on PATH)
+
+Creates a throwaway project, starts the server, and checks completion, hover,
+definition and diagnostics against it. Exits non-zero on the first failure.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import queue
+import time
+
+UHC = sys.argv[1] if len(sys.argv) > 1 else (shutil.which("unholyc") or
+                                               os.path.expanduser("~/.local/bin/unholyc"))
+
+UTIL_UHH = """\
+#include <uhcio.uhh>
+
+namespace Counter {
+    self {
+        I32 value
+        I32 step
+    }
+    /// Create a counter starting at zero
+    /// @returns A new counter
+    Counter create()
+    /// Add `step` to the counter
+    /// @param c Counter to bump
+    U0 increment(Counter c)
+}
+
+namespace Config
+{
+    self
+    {
+        I32 width
+        I32 height
+    }
+    Config current
+}
+
+struct Point { I32 x; I32 y }
+
+enum Shape { CIRCLE, SQUARE }
+"""
+
+UTIL_UHC = """\
+#include "util.uhh"
+
+namespace Counter {
+    Counter create() {
+        return { 0, 1 }
+    }
+    U0 increment(Counter c) {
+        c.value += c.step
+    }
+}
+
+Config Config.current = { 640, 480 }
+"""
+
+MAIN_OK = """\
+#include <uhcio.uhh>
+#include "util.uhh"
+
+I32 main() {
+    Counter c = Counter.create()
+    Counter.increment(c)
+    Point p = { 1, 2 }
+    Log.info("%d %d %d", c.value, p.x, Config.current.width)
+    return 0
+}
+"""
+
+# Line 5 (0-based 4) uses an undeclared identifier.
+MAIN_BAD = MAIN_OK.replace("Counter.increment(c)", "Counter.increment(missingVar)")
+
+
+class Client:
+    def __init__(self, cmd, cwd):
+        self.p = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.next_id = 1
+        self.responses = {}
+        self.notifications = queue.Queue()
+        self.cv = threading.Condition()
+        self.stderr = []
+        threading.Thread(target=self._read, daemon=True).start()
+        threading.Thread(target=self._read_err, daemon=True).start()
+
+    def _read_err(self):
+        for line in self.p.stderr:
+            self.stderr.append(line.decode(errors="replace").rstrip())
+
+    def _read(self):
+        f = self.p.stdout
+        while True:
+            length = None
+            while True:
+                line = f.readline()
+                if not line:
+                    return
+                line = line.decode().strip()
+                if not line:
+                    break
+                if line.lower().startswith("content-length:"):
+                    length = int(line.split(":", 1)[1])
+            msg = json.loads(f.read(length))
+            if "id" in msg and "method" not in msg:
+                with self.cv:
+                    self.responses[msg["id"]] = msg
+                    self.cv.notify_all()
+            else:
+                self.notifications.put(msg)
+
+    def _send(self, msg):
+        body = json.dumps(msg).encode()
+        self.p.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        self.p.stdin.flush()
+
+    def request(self, method, params, timeout=15):
+        rid = self.next_id
+        self.next_id += 1
+        self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+        deadline = time.time() + timeout
+        with self.cv:
+            while rid not in self.responses:
+                left = deadline - time.time()
+                if left <= 0:
+                    raise TimeoutError(method)
+                self.cv.wait(left)
+            return self.responses.pop(rid)
+
+    def notify(self, method, params):
+        self._send({"jsonrpc": "2.0", "method": method, "params": params})
+
+    def wait_diagnostics(self, uri, timeout=60):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                msg = self.notifications.get(timeout=max(0.1, deadline - time.time()))
+            except queue.Empty:
+                break
+            if msg.get("method") == "textDocument/publishDiagnostics" and \
+               msg["params"]["uri"] == uri:
+                return msg["params"]["diagnostics"]
+        raise TimeoutError("diagnostics for " + uri)
+
+
+FAILS = []
+
+
+def check(cond, what, detail=""):
+    print(("PASS  " if cond else "FAIL  ") + what)
+    if not cond:
+        FAILS.append(what)
+        if detail:
+            print("      " + str(detail)[:600])
+
+
+def uri(path):
+    from urllib.parse import quote
+    return "file://" + quote(os.path.realpath(path))
+
+
+def pos(text, line, needle, after=True):
+    """Position just after `needle` on `line` (0-based)."""
+    col = text.splitlines()[line].index(needle) + (len(needle) if after else 0)
+    return {"line": line, "character": col}
+
+
+def main():
+    tmp = tempfile.mkdtemp(prefix="uhc-lsp-test-")
+    try:
+        paths = {}
+        for name, text in (("util.uhh", UTIL_UHH), ("util.uhc", UTIL_UHC), ("main.uhc", MAIN_BAD)):
+            paths[name] = os.path.join(tmp, name)
+            with open(paths[name], "w") as f:
+                f.write(text)
+
+        c = Client([UHC, "--lsp"], tmp)
+        r = c.request("initialize", {"processId": os.getpid(), "rootUri": uri(tmp),
+                                     "capabilities": {}})
+        caps = r.get("result", {}).get("capabilities", {})
+        check("." in caps.get("completionProvider", {}).get("triggerCharacters", []),
+              "initialize advertises completion on '.'", r)
+        check(caps.get("hoverProvider") and caps.get("definitionProvider"),
+              "initialize advertises hover + definition", caps)
+        c.notify("initialized", {})
+
+        main_uri = uri(paths["main.uhc"])
+        c.notify("textDocument/didOpen", {"textDocument": {
+            "uri": main_uri, "languageId": "unholyc", "version": 1, "text": MAIN_BAD}})
+
+        # ---- diagnostics: error on the right .uhc line ----------------------
+        diags = c.wait_diagnostics(main_uri)
+        errs = [d for d in diags if d["severity"] == 1]
+        check(any(d["range"]["start"]["line"] == 5 and "missingVar" in d["message"] for d in errs),
+              "diagnostic: undeclared identifier reported on main.uhc line 6", diags)
+
+        def complete(text, line, needle):
+            res = c.request("textDocument/completion", {
+                "textDocument": {"uri": main_uri}, "position": pos(text, line, needle)})
+            items = res.get("result") or []
+            if isinstance(items, dict):
+                items = items.get("items", [])
+            return {i["label"]: i for i in items}
+
+        # ---- completion ------------------------------------------------------
+        items = complete(MAIN_BAD, 7, "Log.")
+        check("info" in items and "warn" in items, "completion: Log. -> stdlib members", list(items)[:20])
+        if "info" in items:
+            check("info(" in items["info"].get("detail", "") and "I8" in items["info"]["detail"],
+                  "completion: Log.info detail is a UHC signature", items["info"])
+
+        items = complete(MAIN_BAD, 4, "Counter.")
+        check({"create", "increment"} <= set(items), "completion: Counter. -> project namespace", list(items))
+        check("value" not in items, "completion: namespace does not offer instance fields", list(items))
+        if "create" in items:
+            doc = items["create"].get("documentation", {}).get("value", "")
+            check("Create a counter" in doc, "completion: /// doc attached", items["create"])
+
+        items = complete(MAIN_BAD, 7, "c.")
+        check({"value", "step"} <= set(items), "completion: c. -> self fields of Counter", list(items))
+
+        items = complete(MAIN_BAD, 7, "p.")
+        check({"x", "y"} <= set(items), "completion: p. -> struct fields", list(items))
+
+        items = complete(MAIN_BAD, 7, "Config.current.")
+        check({"width", "height"} <= set(items), "completion: Config.current. -> namespace variable fields",
+              list(items))
+
+        items = complete(MAIN_BAD, 4, "Coun")
+        check({"Counter", "Config", "Log", "I32", "Point", "CIRCLE"} <= set(items),
+              "completion: bare word -> namespaces, types, structs, enumerators", sorted(items)[:30])
+
+        # ---- hover -----------------------------------------------------------
+        h = c.request("textDocument/hover", {"textDocument": {"uri": main_uri},
+                                             "position": pos(MAIN_BAD, 5, "Counter.incr")})
+        val = ((h.get("result") or {}).get("contents") or {}).get("value", "")
+        check("U0 increment(Counter c)" in val and "Add `step`" in val,
+              "hover: signature + doc of Counter.increment", val)
+
+        h = c.request("textDocument/hover", {"textDocument": {"uri": main_uri},
+                                             "position": pos(MAIN_BAD, 3, "I3")})
+        val = ((h.get("result") or {}).get("contents") or {}).get("value", "")
+        check("int" in val, "hover: UHC primitive type shows C++ type", val)
+
+        # ---- definition ------------------------------------------------------
+        d = c.request("textDocument/definition", {"textDocument": {"uri": main_uri},
+                                                  "position": pos(MAIN_BAD, 4, "Counter.cr")})
+        locs = d.get("result") or []
+        files = {(os.path.basename(l["uri"]), l["range"]["start"]["line"]) for l in locs}
+        check(("util.uhh", 9) in files, "definition: Counter.create -> util.uhh:10", files)
+        check(("util.uhc", 3) in files, "definition: Counter.create -> util.uhc:4 (implementation)", files)
+
+        # ---- diagnostics clear after a fix + save ----------------------------
+        with open(paths["main.uhc"], "w") as f:
+            f.write(MAIN_OK)
+        c.notify("textDocument/didChange", {"textDocument": {"uri": main_uri, "version": 2},
+                                            "contentChanges": [{"text": MAIN_OK}]})
+        c.notify("textDocument/didSave", {"textDocument": {"uri": main_uri}})
+        diags = c.wait_diagnostics(main_uri)
+        check(not [d for d in diags if d["severity"] == 1], "diagnostic: cleared after fix + save", diags)
+
+        # ---- live diagnostics: unsaved edits (full text, then incremental) ---
+        live_bad = MAIN_OK.replace("    return 0\n", "    random stuff here\n    return 0\n")
+        c.notify("textDocument/didChange", {"textDocument": {"uri": main_uri, "version": 3},
+                                            "contentChanges": [{"text": live_bad}]})
+        diags = c.wait_diagnostics(main_uri)
+        check(any(d["severity"] == 1 and d["range"]["start"]["line"] == 8 for d in diags),
+              "live diagnostic: unsaved typing reported on line 9 (no save)", diags)
+
+        # incremental edit: delete the bad line again
+        c.notify("textDocument/didChange", {"textDocument": {"uri": main_uri, "version": 4},
+                                            "contentChanges": [{"range": {
+                                                "start": {"line": 8, "character": 0},
+                                                "end": {"line": 9, "character": 0}}, "text": ""}]})
+        diags = c.wait_diagnostics(main_uri)
+        check(not [d for d in diags if d["severity"] == 1],
+              "live diagnostic: cleared after incremental edit", diags)
+
+        # ---- protocol --------------------------------------------------------
+        r = c.request("workspace/unknownThing", {})
+        check(r.get("error", {}).get("code") == -32601, "unknown request -> MethodNotFound", r)
+
+        r = c.request("shutdown", None)
+        check("error" not in r, "shutdown", r)
+        c.notify("exit", None)
+        try:
+            rc = c.p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            rc = None
+            c.p.kill()
+        check(rc == 0, "exit after shutdown -> code 0", rc)
+        if FAILS:
+            print("\nserver stderr:\n  " + "\n  ".join(c.stderr[-20:]))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    print("\n%d failed" % len(FAILS) if FAILS else "\nAll LSP checks passed.")
+    sys.exit(1 if FAILS else 0)
+
+
+if __name__ == "__main__":
+    main()

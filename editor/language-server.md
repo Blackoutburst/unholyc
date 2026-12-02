@@ -1,7 +1,14 @@
 # UnholyC language server — design notes
 
-Status: **not started**. These notes cover smart completion (IntelliJ-style `Log.` →
-popup of `Log` members) and, later, diagnostics, hover and go-to-definition.
+Status: **first milestone done** (`unholyc --lsp`, implemented in `lsp.cpp`):
+completion for namespace members, variable fields (heuristic type lookup) and bare
+words; hover; go to definition; diagnostics on open, save and while typing (debounced, unsaved buffer). Stdlib `.uhh` sources are
+installed to `<prefix>/share/unholyc/src`. Wired into Lite XL (`editor/litexl/lsp_unholyc.lua`)
+and VS Code (`editor/vscode`). Tests: `test/lsp/run.py`.
+
+**Not done yet:** C/C++ header symbols (ctags), signature help, completion of members of
+the enclosing namespace without a qualifier, locals and
+parameters in completion. The sections below are the original design notes.
 
 ## Goal
 

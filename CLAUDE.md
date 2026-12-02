@@ -12,16 +12,19 @@ A custom programming language that transpiles to C++. The transpiler is a single
 ## Directory Layout
 
 ```
-transpiler.cpp       Single-file transpiler (~2650 lines, C++17)
+transpiler.cpp       Transpiler (~2750 lines, C++17)
+lexer.hpp            UnholyC lexer + UHC->C++ type table, shared by transpiler.cpp and lsp.cpp
+lsp.cpp              Language server (`unholyc --lsp`), compiled into the same binary
 uhcstd/              Standard library (io, math, network, std)
 graphics/            Vulkan-based graphics library
 examples/            Runnable examples covering language + stdlib features
 docgen/              Node.js doc generator for uhclang.org
-editor/              Editor integrations (litexl/ plugins, language-server.md design notes)
+editor/              Editor integrations: litexl/ plugins, vscode/ extension, language-server.md
 dist/                Build output — do not edit manually
   bin/               Transpiler binary (unholyc.exe / unholyc)
   include/           Compiled headers (.hh)
   lib/               Compiled libs (libuhc.a, libuhcgraphics.a)
+  share/unholyc/src/ stdlib .uhh sources, read by the language server
 state-machine/       Ignore (experimental, not in active use)
 ```
 
@@ -185,6 +188,12 @@ Generated `.cc` / `.hh` files carry `#line` directives, so C++ compiler errors p
 ```
 unholyc --version
 ```
+
+**Language server** (LSP over stdio, used by the Lite XL and VS Code integrations in `editor/`):
+```
+unholyc --lsp
+```
+Completion (`Log.` → namespace members, `c.` → fields of `c`'s type), hover, go to definition, and diagnostics. Diagnostics (on open, on save, and 600 ms after the last edit) transpile the workspace with this binary, overlay the unsaved buffer (written to a temp file, transpiled single-file over the generated tree), and run `c++ -fsyntax-only` on the generated file; `#line` maps errors back to `.uhc` lines. The symbol index is token-based (`Indexer` in `lsp.cpp`): workspace `.uhc`/`.uhh` plus the stdlib sources in `<prefix>/share/unholyc/src` (falls back to `<prefix>/include/*.hh`). Tested by `python3 test/lsp/run.py [unholyc]`. Design notes and next steps: `editor/language-server.md`.
 
 ## Stdlib Auto-Detection
 

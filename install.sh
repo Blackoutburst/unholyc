@@ -13,10 +13,21 @@ fi
 mkdir -p "$PREFIX/bin"
 mkdir -p "$PREFIX/lib"
 
-cp dist/bin/unholyc "$PREFIX/bin/unholyc"
-chmod +x "$PREFIX/bin/unholyc"
+# Copy then rename instead of overwriting in place: on macOS, rewriting a binary
+# that is running (e.g. the language server inside an editor) invalidates its code
+# signature and the kernel SIGKILLs every later launch of it.
+cp dist/bin/unholyc "$PREFIX/bin/unholyc.new"
+chmod +x "$PREFIX/bin/unholyc.new"
+mv -f "$PREFIX/bin/unholyc.new" "$PREFIX/bin/unholyc"
 
 cp -r dist/include/. "$PREFIX/include/"
+
+# stdlib .uhh sources for the language server (unholyc --lsp)
+if [ -d "dist/share/unholyc" ]; then
+    rm -rf "$PREFIX/share/unholyc"
+    mkdir -p "$PREFIX/share"
+    cp -r dist/share/unholyc "$PREFIX/share/unholyc"
+fi
 
 cp dist/lib/libuhc.a "$PREFIX/lib/libuhc.a"
 if [ -f "dist/lib/libuhcgraphics.a" ]; then
@@ -27,6 +38,7 @@ echo "Installed to $PREFIX"
 echo "  bin:     $PREFIX/bin/unholyc"
 echo "  headers: $PREFIX/include/"
 echo "  libs:    $PREFIX/lib/"
+echo "  sources: $PREFIX/share/unholyc/src/ (language server)"
 
 if [[ ":$PATH:" != *":$PREFIX/bin:"* ]]; then
     EXPORT_LINE="export PATH=\"$PREFIX/bin:\$PATH\""
