@@ -136,7 +136,7 @@ unused I32 y = someValue
 
 - Semicolons are **optional** — the transpiler inserts them automatically
 - A statement continues onto the next line when that line starts with a binary operator (`+ - / % & | ^ < > = , ? :`, `!=`) or `.`; a line starting with `*` or `(` begins a new statement
-- The opening `{` must stay on the same line as its `namespace` / `struct` / function header (Allman style is not supported)
+- Brace placement is free: K&R, Allman (`{` on its own line) and GNU-indented braces all work, for headers, control flow, initializers (`Foo f =` ⏎ `{ .a = 1 }`) and trailing lambdas. A `{` opening a line attaches to the previous line when that line ends with an identifier or `)`; after a literal, `]`, `++` or `}` it opens a plain scope block. So a bare scope block right after a call needs an explicit `;` (`f();` ⏎ `{ ... }`). Covered by `test/transpiler/brace_styles`
 - `Ns.name` becomes `Ns::name`; a further `.` stays a member access (`Config.current.width`) unless `name` is itself a namespace
 - `++` / `--` (post-increment/decrement) work as statements
 - Full C/C++ interop — `#include` of C headers is allowed

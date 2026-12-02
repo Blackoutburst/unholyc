@@ -1,0 +1,285 @@
+#include <stdio.h>
+#include "helpers.uhh"
+
+// Test: brace placement styles must not change the generated C++.
+// K&R (`{` on the header line), Allman (`{` on its own line), GNU-ish indented
+// braces, comments between a header and its brace, multi-line initializers with
+// the `{` on the next line, nested and designated initializers.
+
+#define CHECK(cond, msg) if (!(cond)) { printf("FAIL: %s\n", msg); return 1; }
+
+// --- namespaces ----------------------------------------------------------------
+
+namespace Foo {
+    self { I32 foo; I8 sFoo }
+}
+
+namespace Bar
+{
+    self
+    {
+        I32 foo
+        I8 sFoo
+    }
+
+    I32 sum(Bar b)
+    {
+        return b.foo + b.sFoo
+    }
+}
+
+namespace Gnu
+  {
+    I32 value()
+      {
+        return 7
+      }
+  }
+
+namespace Commented // trailing comment on the header
+{
+    /* block comment before the body */
+    I32 value() // comment
+    {
+        return 11
+    }
+}
+
+// --- plain structs, enums, unions ----------------------------------------------
+
+struct Point
+{
+    I32 x
+    I32 y
+}
+
+struct Pair { I32 a; I32 b }
+
+enum Dir
+{
+    NORTH,
+    SOUTH
+}
+
+enum class Mode : U8
+{
+    OFF,
+    ON
+}
+
+union Bits
+{
+    U32 u
+    F32 f
+}
+
+// --- top-level functions ---------------------------------------------------------
+
+I32 add(I32 a, I32 b)
+{
+    return a + b
+}
+
+I32 addMultiLine(I32 a,
+                 I32 b)
+{
+    return a + b
+}
+
+template<typename T>
+T maxOf(T a, T b)
+{
+    if (a > b)
+    {
+        return a
+    }
+    return b
+}
+
+Point makePoint(I32 x, I32 y)
+{
+    return
+    {
+        x,
+        y
+    }
+}
+
+Point makePoint2(I32 x, I32 y) {
+    return {
+        x, y
+    }
+}
+
+I32 sumPair(Pair p) { return p.a + p.b }
+
+// --- main --------------------------------------------------------------------------
+
+I32 main()
+{
+    // initializers with `{` on the next line (designated, positional, nested)
+    Foo f =
+    {
+        .foo = 4,
+        .sFoo = 'a'
+    }
+    CHECK(f.foo == 4 && f.sFoo == 'a', "Allman designated init")
+
+    Bar b = {
+        .foo = 4,
+        .sFoo = 'a'
+    }
+    CHECK(Bar.sum(b) == 4 + 'a', "K&R designated init")
+
+    Point p =
+    {
+        1,
+        2
+    }
+    CHECK(p.x == 1 && p.y == 2, "Allman positional init")
+
+    Point q
+    {
+        3, 4
+    }
+    CHECK(q.x == 3 && q.y == 4, "brace-init without = on next line")
+
+    Point r{5, 6}
+    CHECK(r.x == 5 && r.y == 6, "brace-init without =")
+
+    I32 arr[4] =
+    {
+        1,
+        2,
+        3,
+        4
+    }
+    CHECK(arr[3] == 4, "Allman array init")
+
+    I32 grid[2][2] =
+    {
+        { 1, 2 },
+        {
+            3,
+            4
+        }
+    }
+    CHECK(grid[1][1] == 4, "nested array init")
+
+    Point t = Point
+    {
+        7, 8
+    }
+    CHECK(t.x == 7 && t.y == 8, "braced temporary on next line")
+
+    CHECK(sumPair(
+        {
+            2,
+            3
+        }) == 5, "braced argument spanning lines")
+
+    CHECK(makePoint(9, 10).y == 10, "return { on next line")
+    CHECK(makePoint2(9, 10).x == 9, "return { on same line")
+
+    // control flow, Allman
+    I32 acc = 0
+    for (I32 i = 0; i < 3; i++)
+    {
+        acc += i
+    }
+    CHECK(acc == 3, "Allman for")
+
+    I32 w = 0
+    while (w < 5)
+    {
+        w++
+    }
+    CHECK(w == 5, "Allman while")
+
+    I32 d = 0
+    do
+    {
+        d++
+    }
+    while (d < 3)
+    CHECK(d == 3, "Allman do-while")
+
+    I32 e = 0
+    if (acc == 0)
+    {
+        e = 1
+    }
+    else if (acc == 3)
+    {
+        e = 2
+    }
+    else
+    {
+        e = 3
+    }
+    CHECK(e == 2, "Allman if / else if / else")
+
+    if (acc == 3) {
+        e = 5
+    } else {
+        e = 6
+    }
+    CHECK(e == 5, "cuddled else")
+
+    I32 s = 0
+    switch (acc)
+    {
+        case 3:
+        {
+            s = 30
+            break
+        }
+        default:
+            s = -1
+    }
+    CHECK(s == 30, "Allman switch / case block")
+
+    // nested scope block after a statement that ends with a literal
+    I32 scoped = 1
+    {
+        I32 inner = 2
+        scoped += inner
+    }
+    CHECK(scoped == 3, "bare scope block")
+
+    // C++ lambda with Allman body
+    auto twice = [&](I32 x)
+    {
+        return x * 2
+    }
+    CHECK(twice(4) == 8, "C++ lambda Allman body")
+
+    // trailing lambdas with `{` on the next line
+    I32 nums[3] = { 1, 2, 3 }
+    I32 total = 0
+    eachInt(nums, 3)
+    { (n) ->
+        total += n
+    }
+    CHECK(total == 6, "Allman trailing lambda")
+
+    I32 count = 0
+    Repeat.times(4)
+    { (i) ->
+        count += i
+    }
+    CHECK(count == 6, "Allman namespaced trailing lambda")
+
+    CHECK(maxOf(3, 9) == 9, "Allman template function")
+    CHECK(add(1, 2) + addMultiLine(3, 4) == 10, "Allman functions")
+    CHECK(Gnu.value() == 7, "GNU-style indented braces")
+    CHECK(Commented.value() == 11, "comments between header and brace")
+    CHECK(Mode::ON != Mode::OFF && SOUTH == 1, "Allman enums")
+
+    Bits bits
+    bits.u = 0
+    CHECK(bits.f == 0.0f, "Allman union")
+
+    printf("brace_styles: all checks passed\n")
+    return 0
+}

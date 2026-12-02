@@ -49,6 +49,7 @@ run_test semicolons_edge
 run_test lambda_edge
 run_test rewrites
 run_test stdlib
+run_test brace_styles
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

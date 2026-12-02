@@ -1,0 +1,17 @@
+// Lambda-accepting helpers in Allman style (templates live in a header)
+
+U0 eachInt(I32* arr, I32 len, lambda block(I32) -> U0)
+{
+    for (I32 i = 0; i < len; i++)
+    {
+        block(arr[i])
+    }
+}
+
+namespace Repeat
+{
+    U0 times(I32 n, lambda block(I32) -> U0)
+    {
+        for (I32 i = 0; i < n; i++) { block(i) }
+    }
+}

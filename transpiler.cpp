@@ -364,6 +364,13 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
                 tokens[nextIdx + 1].type == TK::OTHER && tokens[nextIdx + 1].value == "=")
                 return true;
         }
+        // Allman / GNU style: a `{` on its own line belongs to the header or
+        // declaration before it (`namespace Bar`, `I32 main()`, `Point p`,
+        // `return`, `f(x)` + trailing lambda). After a literal, `]`, `++` or `}`
+        // the statement is complete and the `{` opens a plain scope block.
+        if (next.type == TK::LBRACE &&
+            (prev.type == TK::IDENT || prev.type == TK::RPAREN))
+            return true;
         if (prev.type == TK::RBRACE && next.type == TK::IDENT) {
             if (next.value == "else" || next.value == "catch") return true;
             if (next.value == "while" && afterDoBlock) return true;
@@ -419,6 +426,25 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
             (t.type == TK::OTHER && (t.value == "=" || t.value == ",")) ||
             (t.type == TK::IDENT && t.value == "return");
         return exprContext && !looksLikeLambdaHeader(braceIdx + 1);
+    };
+
+    // `Point p{1, 2}`, `I32 x {5}`, `new Foo {..}`: a `{` right after `<word> <name>`
+    // is a brace initializer. Headers that also end in two words open a body:
+    // `namespace Bar {`, `struct Foo {`, `class Foo final {`.
+    auto isDeclBraceInit = [&](int idx) -> bool {
+        static const std::unordered_set<std::string> HEAD_KW = {
+            "namespace", "struct", "class", "union", "enum", "else", "do", "try",
+            "typename", "template", "case", "goto", "return", "throw", "using"
+        };
+        static const std::unordered_set<std::string> TRAIL_KW = {
+            "final", "override", "const", "noexcept", "volatile", "self",
+            "else", "do", "try"
+        };
+        if (idx < 0 || out[idx].type != TK::IDENT || TRAIL_KW.count(out[idx].value))
+            return false;
+        int p = prevRealIdx(idx);
+        if (p < 0 || out[p].type != TK::IDENT) return false;
+        return !HEAD_KW.count(out[p].value);
     };
 
     for (size_t ti = 0; ti < tokens.size(); ti++) {
@@ -518,13 +544,17 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
         if (tok.type == TK::LBRACE) {
             bool isInit = false;
             bool isDo   = false;
-            if (lastReal >= 0) {
-                const Token& prev = out[lastReal];
+            // lastReal is reset at every line break; a `{` opening a line still
+            // belongs to whatever precedes it (`Foo f =` + newline + `{`).
+            int pr = lastReal >= 0 ? lastReal : prevRealIdx((int)out.size());
+            if (pr >= 0) {
+                const Token& prev = out[pr];
                 if (prev.type == TK::IDENT) {
                     isDo   = prev.value == "do";
                     isInit = initBraceKw.count(prev.value) > 0 ||
-                             isEnumHead(lastReal) ||
-                             isBracedInitExpr(lastReal, ti);
+                             isEnumHead(pr) ||
+                             isBracedInitExpr(pr, ti) ||
+                             isDeclBraceInit(pr);
                 } else if (prev.type == TK::RPAREN || prev.type == TK::RBRACE ||
                            prev.type == TK::SEMICOLON ||
                            (prev.type == TK::OTHER && prev.value == ":")) {
