@@ -15,3 +15,16 @@ namespace Repeat
         for (I32 i = 0; i < n; i++) { block(i) }
     }
 }
+
+// C linkage blocks: K&R and Allman, declarations without semicolons
+extern "C" {
+
+I32 bsTwice(I32 x)
+I32 bsPlus(I32 a, I32 b)
+
+}
+
+extern "C"
+{
+    I32 bsNeg(I32 x)
+}

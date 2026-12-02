@@ -63,7 +63,8 @@ static const std::unordered_set<std::string> STMT_START_KW = {
 static const std::unordered_set<std::string> PREFIX_KW = {
     "inline","extern","constexpr","constinit","consteval","mutable","register",
     "thread_local","virtual","friend","explicit","typename","new","unused",
-    "deprecated","operator","sizeof","alignof","case","export"
+    "deprecated","operator","sizeof","alignof","case","export",
+    "asm","__asm","__asm__"
 };
 
 static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tokens) {
@@ -71,6 +72,7 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
     out.reserve(tokens.size() + 64);
 
     int  lastReal        = -1;
+    int  lineFirstReal   = -1; // first real token of the current line
     bool lastRParenWasCF = false;
     int  parenDepth      = 0;
     std::vector<bool> cfParenStack;
@@ -164,6 +166,13 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
         if (next.type == TK::LBRACE &&
             (prev.type == TK::IDENT || prev.type == TK::RPAREN))
             return true;
+        // `extern "C"` + `{` on the next line
+        if (next.type == TK::LBRACE && prev.type == TK::STRING && lastReal >= 0 &&
+            &prev == &out[lastReal]) {
+            int pp = prevRealIdx(lastReal);
+            if (pp >= 0 && out[pp].type == TK::IDENT && out[pp].value == "extern")
+                return true;
+        }
         if (prev.type == TK::RBRACE && next.type == TK::IDENT) {
             if (next.value == "else" || next.value == "catch") return true;
             if (next.value == "while" && afterDoBlock) return true;
@@ -317,6 +326,15 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
             bool cf = lastReal >= 0 && out[lastReal].type == TK::IDENT &&
                       (CONTROL_FLOW_KW.count(out[lastReal].value) ||
                        out[lastReal].value == "deprecated");
+            // `__attribute__((...))` / `__declspec(...)` / `alignas(...)` opening a line
+            // prefixes the declaration below it. A trailing one (`U0 f() __attribute__((x))`)
+            // still ends its statement.
+            static const std::unordered_set<std::string> ATTR_KW = {
+                "__attribute__", "__attribute", "__declspec", "alignas", "_Alignas"
+            };
+            if (!cf && lastReal >= 0 && lastReal == lineFirstReal &&
+                out[lastReal].type == TK::IDENT && ATTR_KW.count(out[lastReal].value))
+                cf = true;
             if (doWhilePending) { cf = false; doWhilePending = false; }
             cfParenStack.push_back(cf);
         } else if (tok.type == TK::RPAREN) {
@@ -352,6 +370,10 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
                            prev.type == TK::SEMICOLON ||
                            (prev.type == TK::OTHER && prev.value == ":")) {
                     isInit = false;
+                } else if (prev.type == TK::STRING) {
+                    // `extern "C" {` is a linkage block of declarations, not an initializer
+                    int pp = prevRealIdx(pr);
+                    isInit = !(pp >= 0 && out[pp].type == TK::IDENT && out[pp].value == "extern");
                 } else {
                     isInit = true; // OTHER (=, ,, [, etc.), LBRACE, LPAREN, ...
                 }
@@ -370,6 +392,7 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
 
         // Update lastReal for meaningful tokens
         if (real) {
+            if (lastReal < 0) lineFirstReal = (int)out.size() - 1;
             lastReal = (int)out.size() - 1;
             if (tok.type != TK::RPAREN)
                 lastRParenWasCF = false;
@@ -1034,6 +1057,30 @@ class Transpiler {
 
     std::string pendingFuncForBrace;
 
+    // True when token i sits inside `__attribute__((...))` / `__declspec(...)`, where
+    // `unused` / `deprecated` are plain GNU attribute names, not UHC keywords.
+    bool insideGnuAttribute(size_t i) const {
+        int depth = 0;
+        for (size_t k = i; k-- > 0;) {
+            const Token& t = tokens[k];
+            if (t.type == TK::RPAREN) depth++;
+            else if (t.type == TK::LPAREN) {
+                if (depth > 0) { depth--; continue; }
+                size_t p = k;
+                while (p-- > 0 && isWSTok(tokens[p])) {}
+                if (p < k && tokens[p].type == TK::IDENT &&
+                    (tokens[p].value == "__attribute__" || tokens[p].value == "__attribute" ||
+                     tokens[p].value == "__declspec"))
+                    return true;
+                if (p < k && tokens[p].type == TK::LPAREN) continue; // `((`
+                return false;
+            } else if (t.type == TK::SEMICOLON || t.type == TK::LBRACE ||
+                       t.type == TK::RBRACE) {
+                return false;
+            }
+        }
+        return false;
+    }
     size_t nextNonWS(size_t i) const {
         while (i < tokens.size() && tokens[i].type == TK::OTHER &&
                !tokens[i].value.empty() && std::isspace((unsigned char)tokens[i].value[0]))
@@ -2017,7 +2064,7 @@ public:
                     continue;
                 }
 
-                if (v == "deprecated") {
+                if (v == "deprecated" && !insideGnuAttribute(i)) {
                     i++;
                     size_t n = nextNonWS(i);
                     if (n < tokens.size() && tokens[n].type == TK::LPAREN) {
@@ -2035,7 +2082,7 @@ public:
                     continue;
                 }
 
-                if (v == "unused") {
+                if (v == "unused" && !insideGnuAttribute(i)) {
                     i++;
                     // `unused name;` on an existing variable → (void)name;
                     if (parenDepth == 0) {

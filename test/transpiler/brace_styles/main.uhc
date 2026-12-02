@@ -115,6 +115,10 @@ I32 sumPair(Pair p) { return p.a + p.b }
 
 // --- main --------------------------------------------------------------------------
 
+extern "C" I32 bsTwice(I32 x) { return x * 2 }
+extern "C" I32 bsPlus(I32 a, I32 b) { return a + b }
+extern "C" I32 bsNeg(I32 x) { return -x }
+
 I32 main()
 {
     // initializers with `{` on the next line (designated, positional, nested)
@@ -279,6 +283,8 @@ I32 main()
     Bits bits
     bits.u = 0
     CHECK(bits.f == 0.0f, "Allman union")
+
+    CHECK(bsPlus(bsTwice(2), bsNeg(1)) == 3, "extern \"C\" blocks (K&R + Allman)")
 
     printf("brace_styles: all checks passed\n")
     return 0

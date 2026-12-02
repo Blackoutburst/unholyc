@@ -49,7 +49,35 @@ I32 getN() { return N }
 // Named like a time-format function: its "%T" must reach it untouched.
 const I8* put_time(const I8* fmt, unused I32 x) { return fmt }
 
+// An attribute on its own line prefixes the declaration below: no ; after it.
+// A trailing one still ends the statement. `unused` / `deprecated` inside
+// __attribute__ stay GNU attribute names.
+__attribute__((used, aligned(16)))
+static volatile U64 attrMarker[2] = { 7, 8 }
+
+alignas(16)
+static U8 attrBuf[16]
+
+__attribute__((noinline, unused))
+static I32 attrInc(I32 x) { return x + 1 }
+
+U0 attrNoReturn() __attribute__((noreturn))
+U0 attrNoReturn() { exit(1) }
+
+// Inline asm: `volatile` after `asm` must not start a new statement
+U0 asmBarrier() {
+    asm volatile ("" ::: "memory")
+    __asm__ __volatile__ ("" ::: "memory")
+    asm ("")
+}
+
 I32 main() {
+    asmBarrier()
+    __attribute__((unused)) I32 attrLocal = 0
+    if (attrInc((I32)attrMarker[0]) != 8 || attrBuf[0] != 0) {
+        printf("FAIL attributes\n")
+        return 1
+    }
     // --- swizzle-looking field names are ordinary members ---
     Hit h
     h.ray = 3
