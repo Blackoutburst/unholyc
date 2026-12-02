@@ -816,6 +816,8 @@ class Transpiler {
 
     std::ostringstream out;
     std::ostringstream preamble;
+    // Set when generated code calls snprintf (toString bodies); only then is <stdio.h> emitted.
+    bool needsStdio = false;
 
     // Source file named in #line directives so C++ compiler errors point at the .uhc/.uhh
     // line. Empty → no directives.
@@ -1591,8 +1593,7 @@ public:
 
         // Emit uhc_tostring template base (guarded so multiple includes don't redefine it).
         // Specializations are emitted after each self-namespace's closing brace.
-        preamble << "#include <stdio.h>\n"
-                 << "#ifndef UHC_TOSTRING_DEFINED\n"
+        preamble << "#ifndef UHC_TOSTRING_DEFINED\n"
                  << "#define UHC_TOSTRING_DEFINED\n"
                  << "template<typename T> inline const char* uhc_tostring(const T&) { return \"[object]\"; }\n"
                  << "#endif\n";
@@ -1660,6 +1661,7 @@ public:
                             fmt += "}";
                             // Rotating pool of 4 buffers so multiple %T in one printf call
                             // don't clobber each other (each uhc_tostring() call gets its own slot).
+                            needsStdio = true;
                             out << "    static const char* toString(const It& __self) {"
                                 << " static char __pool[4][512]; static int __pi = 0;"
                                 << " __pi = (__pi + 1) & 3; char* __buf = __pool[__pi];"
@@ -1984,6 +1986,7 @@ public:
                                    !argToks.back().value.empty() &&
                                    std::isspace((unsigned char)argToks.back().value[0]))
                                 argToks.pop_back();
+                            needsStdio = true;
                             out << "{ static char __pool[4][512]; static int __pi = 0;"
                                 << " __pi = (__pi + 1) & 3; char* __buf = __pool[__pi];"
                                 << " snprintf(__buf, 512, " << fmtStr;
@@ -2231,7 +2234,7 @@ public:
         // The preamble is self-contained (own #include, guarded definitions), so it goes
         // at the very top. Placing it after the leading directives could put it inside
         // an #if block that is only active on one platform.
-        return preamble.str() + outStr;
+        return (needsStdio ? "#include <stdio.h>\n" : "") + preamble.str() + outStr;
     }
 };
 
