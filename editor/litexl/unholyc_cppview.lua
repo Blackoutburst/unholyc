@@ -11,6 +11,10 @@
 -- Command:    UnholyC: Toggle Cpp View   (ctrl+alt+u, cmd+option+u on macOS)
 --             UnholyC: Refresh Cpp View
 --
+-- Flags from the nearest compile_flags.txt (same file the language server and
+-- clangd read, one flag per line) are passed to unholyc too, so -ffreestanding
+-- and -I paths match the real build.
+--
 -- Config (in your init.lua):
 --   config.plugins.unholyc_cppview.command = "/path/to/unholyc"
 --   config.plugins.unholyc_cppview.args    = { "-I", "/some/include" }
@@ -123,6 +127,43 @@ local function read_file(path)
   local text = fp:read("*a")
   fp:close()
   return text
+end
+
+local function is_absolute(path)
+  return path:match("^[/\\]") or path:match("^%a:[/\\]")
+end
+
+-- Flags from the closest compile_flags.txt at or above the source's directory
+-- (clangd's lookup). Read on every run, so edits apply on the next save. A
+-- relative -I is resolved against the file's directory: unholyc runs in the
+-- source directory, which may be a subdirectory.
+local function project_flags(src)
+  local dir = dirname(src)
+  while true do
+    local file = dir .. PATHSEP .. "compile_flags.txt"
+    local text = read_file(file)
+    if text then
+      local flags, pending_i = {}, false
+      for line in (text .. "\n"):gmatch("(.-)\r?\n") do
+        line = line:match("^%s*(.-)%s*$")
+        if line ~= "" and line:sub(1, 1) ~= "#" then
+          if pending_i then
+            if not is_absolute(line) then line = dir .. PATHSEP .. line end
+            pending_i = false
+          elseif line == "-I" then
+            pending_i = true
+          elseif line:sub(1, 2) == "-I" and not is_absolute(line:sub(3)) then
+            line = "-I" .. dir .. PATHSEP .. line:sub(3)
+          end
+          table.insert(flags, line)
+        end
+      end
+      return flags
+    end
+    local parent = dirname(dir)
+    if parent == dir or parent == "." or parent == "" then return {} end
+    dir = parent
+  end
 end
 
 -- ---------------------------------------------------------------------------
@@ -257,6 +298,7 @@ local function refresh()
     os.remove(out_file) -- never show a stale result after a failed run
 
     local cmd = { transpiler_command(), src, out_dir }
+    for _, a in ipairs(project_flags(src)) do table.insert(cmd, a) end
     for _, a in ipairs(conf().args or {}) do table.insert(cmd, a) end
 
     -- cwd = source dir: #line paths come out as plain file names.

@@ -9,6 +9,7 @@ definition and diagnostics against it. Exits non-zero on the first failure.
 
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -49,6 +50,12 @@ namespace Config
 struct Point { I32 x; I32 y }
 
 enum Shape { CIRCLE, SQUARE }
+"""
+
+ASM_UHC = """\
+U0 outb(U16 port, U8 val) {
+    asm volatile ("outb %0, %1" : : "a"(val), "Nd"(port))
+}
 """
 
 UTIL_UHC = """\
@@ -286,6 +293,32 @@ def main():
         diags = c.wait_diagnostics(main_uri)
         check(not [d for d in diags if d["severity"] == 1],
               "live diagnostic: cleared after incremental edit", diags)
+
+        # ---- compile_flags.txt: project flags reach the check ---------------
+        # x86-only asm constraints: rejected by an arm64 host compiler, accepted once
+        # compile_flags.txt names an x86 target. Needs a clang-style --target.
+        probe = subprocess.run(["c++", "--target=x86_64-elf", "-ffreestanding", "-fsyntax-only",
+                                "-x", "c++", "-"], input="", capture_output=True, text=True)
+        if probe.returncode == 0:
+            asm_path = os.path.join(tmp, "asm.uhc")
+            with open(asm_path, "w") as f:
+                f.write(ASM_UHC)
+            asm_uri = uri(asm_path)
+            c.notify("textDocument/didOpen", {"textDocument": {
+                "uri": asm_uri, "languageId": "unholyc", "version": 1, "text": ASM_UHC}})
+            diags = c.wait_diagnostics(asm_uri)
+            if platform.machine().lower() not in ("x86_64", "amd64", "i386", "i686"):
+                check(any("constraint" in d["message"] for d in diags),
+                      "compile_flags.txt: x86 asm rejected on non-x86 host without it", diags)
+            with open(os.path.join(tmp, "compile_flags.txt"), "w") as f:
+                f.write("# target of the real build\n--target=x86_64-elf\n-ffreestanding\n")
+            c.notify("textDocument/didSave", {"textDocument": {"uri": asm_uri}})
+            diags = c.wait_diagnostics(asm_uri)
+            check(not [d for d in diags if d["severity"] == 1],
+                  "compile_flags.txt: --target / -ffreestanding used by the check", diags)
+            os.remove(os.path.join(tmp, "compile_flags.txt"))
+        else:
+            print("SKIP  compile_flags.txt (c++ has no --target=x86_64-elf)")
 
         # ---- protocol --------------------------------------------------------
         r = c.request("workspace/unknownThing", {})

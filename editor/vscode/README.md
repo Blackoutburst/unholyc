@@ -21,7 +21,7 @@ Syntax highlighting plus the UnholyC language server (`unholyc --lsp`):
 | Setting | Default | |
 |---|---|---|
 | `unholyc.serverPath` | auto | `unholyc` binary. Auto: `$UHC_HOME/bin`, `~/.local/bin`, `/usr/local/bin`, then `PATH` |
-| `unholyc.compilerArgs` | `[]` | Extra flags for the diagnostics check (`-I`, `-D`, …) |
+| `unholyc.compilerArgs` | `[]` | Extra flags for the diagnostics check (`-I`, `-D`, …). Per-project flags such as `--target=x86_64-elf` are better in a `compile_flags.txt` at the workspace root, one per line |
 | `unholyc.cxx` | `""` | C++ compiler for diagnostics. Empty: `$CXX`, else `c++` |
 
 Command: **UnHolyC: Restart Language Server**.

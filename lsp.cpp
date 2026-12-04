@@ -1472,6 +1472,22 @@ struct Server {
         return d;
     }
 
+    // Flags for the check: initializationOptions.compilerArgs, then one flag per line
+    // of <workspace>/compile_flags.txt (clangd's convention), so a project's target
+    // (`--target=x86_64-elf`, -ffreestanding, -D...) lives with the project. Read on
+    // every check: editing the file needs no server restart.
+    std::vector<std::string> checkFlags() const {
+        std::vector<std::string> flags = compilerArgs;
+        if (root.empty()) return flags;
+        std::ifstream f(root / "compile_flags.txt");
+        std::string line;
+        while (std::getline(f, line)) {
+            line = trim(line);
+            if (!line.empty() && line[0] != '#') flags.push_back(line);
+        }
+        return flags;
+    }
+
     void check(const std::string& path) {
         fs::path file = path;
         std::error_code ec;
@@ -1493,9 +1509,14 @@ struct Server {
         byFile[path] = Json::array();
         std::string liveKey;
 
+        // -ffreestanding changes the generated code, so the transpile runs get it too.
+        std::vector<std::string> flags = checkFlags();
+        bool freestanding = std::find(flags.begin(), flags.end(), "-ffreestanding") != flags.end();
+        std::string uhcFlags = freestanding ? " -ffreestanding" : "";
+
         std::string tout;
         int rc = runCapture(checkRoot.string(), shq(self) + " " + shq(checkRoot.string()) + " " +
-                            shq(out.string()), tout);
+                            shq(out.string()) + uhcFlags, tout);
         if (rc != 0) {
             byFile[path].push(diag(0, 0, 1, 1, "unholyc failed:\n" + trim(tout)));
         } else {
@@ -1526,7 +1547,7 @@ struct Server {
                 int lrc = runCapture(checkRoot.string(),
                                      shq(self) + " " + shq(liveFile.string()) + " " +
                                      shq(gen.parent_path().string()) + " -I" +
-                                     shq(file.parent_path().string()), lout);
+                                     shq(file.parent_path().string()) + uhcFlags, lout);
                 if (lrc != 0) byFile[path].push(diag(0, 0, 1, 1, "unholyc failed:\n" + trim(lout)));
             }
 
@@ -1535,8 +1556,9 @@ struct Server {
                  it != fs::recursive_directory_iterator(); it.increment(ec))
                 if (it->is_directory(ec)) cmd += " -I" + shq(it->path().string());
             cmd += " -I" + shq(out.string());
-            if (!stdlibPrefix.empty()) cmd += " -I" + shq((stdlibPrefix / "include").string());
-            for (auto& a : compilerArgs) cmd += " " + shq(a);
+            if (!stdlibPrefix.empty() && !freestanding)
+                cmd += " -I" + shq((stdlibPrefix / "include").string());
+            for (auto& a : flags) cmd += " " + shq(a);
             cmd += " " + shq(gen.string());
 
             std::string cout_;

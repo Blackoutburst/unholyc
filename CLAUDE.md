@@ -195,7 +195,7 @@ unholyc --version
 ```
 unholyc --lsp
 ```
-Completion (`Log.` → namespace members, `c.` → fields of `c`'s type), hover, go to definition, and diagnostics. Diagnostics (on open, on save, and 600 ms after the last edit) transpile the workspace with this binary, overlay the unsaved buffer (written to a temp file, transpiled single-file over the generated tree), and run `c++ -fsyntax-only` on the generated file; `#line` maps errors back to `.uhc` lines. The symbol index is token-based (`Indexer` in `lsp.cpp`): workspace `.uhc`/`.uhh` plus the stdlib sources in `<prefix>/share/unholyc/src` (falls back to `<prefix>/include/*.hh`). Tested by `python3 test/lsp/run.py [unholyc]`. Design notes and next steps: `editor/language-server.md`.
+Completion (`Log.` → namespace members, `c.` → fields of `c`'s type), hover, go to definition, and diagnostics. Diagnostics (on open, on save, and 600 ms after the last edit) transpile the workspace with this binary, overlay the unsaved buffer (written to a temp file, transpiled single-file over the generated tree), and run `c++ -fsyntax-only` on the generated file; `#line` maps errors back to `.uhc` lines. Check flags come from the `compilerArgs` init option plus `<workspace>/compile_flags.txt` (one per line, re-read each check), so a cross target (`--target=x86_64-elf`) or `-ffreestanding` matches the real build. The symbol index is token-based (`Indexer` in `lsp.cpp`): workspace `.uhc`/`.uhh` plus the stdlib sources in `<prefix>/share/unholyc/src` (falls back to `<prefix>/include/*.hh`). Tested by `python3 test/lsp/run.py [unholyc]`. Design notes and next steps: `editor/language-server.md`.
 
 ## Stdlib Auto-Detection
 

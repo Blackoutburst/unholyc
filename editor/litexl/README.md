@@ -48,7 +48,9 @@ config.plugins.unholyc_cppview.sync_cursor = false                       -- disa
 ### How it works
 
 On save, the plugin runs `unholyc <file> <tmpdir>` in the background (transpile-only,
-single-file mode) with the source directory as working directory, then loads the
+single-file mode) with the source directory as working directory, plus the flags from
+the nearest `compile_flags.txt` at or above the source (the file the language server
+reads; relative `-I` paths resolve against its directory), then loads the
 generated `.cc` / `.hh` into the view. The output goes to
 `$TMPDIR/unholyc-cppview/<hash of source path>/`. The `#line` directives in the
 output map each C++ line back to its source line, which drives the cursor sync.
@@ -100,6 +102,6 @@ Restart Lite XL and open a `.uhc` file.
 ```lua
 local config = require "core.config"
 config.plugins.lsp_unholyc.command       = "/path/to/unholyc"        -- default: auto-detect
-config.plugins.lsp_unholyc.compiler_args = { "-I/opt/include" }      -- extra flags for diagnostics
+config.plugins.lsp_unholyc.compiler_args = { "-I/opt/include" }      -- extra flags for diagnostics (or one per line in <project>/compile_flags.txt)
 config.plugins.lsp_unholyc.cxx           = "clang++"                 -- default: $CXX or c++
 ```

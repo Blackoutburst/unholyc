@@ -78,7 +78,7 @@ Capabilities, in priority order:
 | Capability | How |
 |---|---|
 | `textDocument/completion` | Stage 1 index, kept in memory and updated incrementally |
-| `textDocument/publishDiagnostics` | Transpile the buffer, run `c++ -fsyntax-only` on the output; the `#line` directives already map errors back to `.uhc` lines |
+| `textDocument/publishDiagnostics` | Transpile the buffer, run `c++ -fsyntax-only` on the output; the `#line` directives already map errors back to `.uhc` lines. Extra flags: `compilerArgs` init option, then `<workspace>/compile_flags.txt` (one per line, `#` comments); `-ffreestanding` there is also passed to the transpile runs |
 | `textDocument/hover` | Signature + `///` doc comment from the index |
 | `textDocument/definition` | File + line stored in the index |
 | `textDocument/signatureHelp` | Signature from the index while typing arguments |
