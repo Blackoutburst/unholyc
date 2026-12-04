@@ -68,6 +68,23 @@ else
 fi
 rm -rf "$SAME_DIR"
 
+# -ffreestanding: the generated code (self, auto toString, swizzle, trailing lambda,
+# user toString) must compile with no libc / C++ standard library headers at all.
+printf "%-20s " "freestanding"
+FS_DIR=$(mktemp -d)
+if "$UHC" "$TESTS_DIR/freestanding" "$FS_DIR" -ffreestanding >/dev/null 2>&1 &&
+   ${CXX:-c++} -std=c++17 -ffreestanding -nostdinc -nostdinc++ -fno-exceptions -fno-rtti \
+       -fsyntax-only "$FS_DIR/main.cc" 2>"$TESTS_DIR/freestanding/_compile.log"; then
+    echo "PASS"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL"
+    ERRORS+=("freestanding: generated code needs hosted headers")
+    cat "$TESTS_DIR/freestanding/_compile.log" >&2
+    FAIL=$((FAIL + 1))
+fi
+rm -rf "$FS_DIR"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 

@@ -848,6 +848,10 @@ collectLambdaDeclsFromHH(const std::vector<Token>& tokens) {
     return result;
 }
 
+// Set by -ffreestanding: generated code must not need libc or the C++ standard library
+// (no <stdio.h>, no auto-generated toString), and the driver does not link libuhc.
+static bool g_freestanding = false;
+
 class Transpiler {
     const std::vector<Token>&              tokens;
     const std::unordered_set<std::string>& namespaces;
@@ -958,14 +962,20 @@ class Transpiler {
 
     void emitSwizzleHelpers(std::ostringstream& dst) {
         if (swizzleOrder.empty()) return;
-        dst << "#include <type_traits>\n";
+        // Own remove_reference instead of <type_traits>: works without a C++ standard library.
+        dst << "#ifndef UHC_NOREF_DEFINED\n"
+            << "#define UHC_NOREF_DEFINED\n"
+            << "template<typename T> struct __uhc_noref { typedef T type; };\n"
+            << "template<typename T> struct __uhc_noref<T&> { typedef T type; };\n"
+            << "template<typename T> struct __uhc_noref<T&&> { typedef T type; };\n"
+            << "#endif\n";
         for (auto& sw : swizzleOrder) {
             dst << "#ifndef UHC_SWIZZLE_" << sw << "\n"
                 << "#define UHC_SWIZZLE_" << sw << "\n"
                 << "template<typename T> inline auto __uhc_sw_" << sw
                 << "(T&& v, int) -> decltype((v." << sw << ")) { return v." << sw << "; }\n"
                 << "template<typename T> inline auto __uhc_sw_" << sw
-                << "(T&& v, long) { return std::remove_reference_t<T>{";
+                << "(T&& v, long) { return typename __uhc_noref<T>::type{";
             for (int ci = 0; ci < 4; ci++) {
                 if (ci > 0) dst << ", ";
                 if ((size_t)ci < sw.size()) dst << "v." << swizzleComp(sw[ci]);
@@ -1707,8 +1717,10 @@ public:
                 if (globalBraceDepth == 1 && !currentNamespace.empty()) {
                     closingNS = currentNamespace;
                     auto it = fileNSInfo.find(closingNS);
+                    // Freestanding: no snprintf, so no auto toString (uhc_tostring
+                    // falls back to "[object]" for this namespace).
                     if (it != fileNSInfo.end() && it->second.hasSelf &&
-                        !it->second.isTemplate &&
+                        !it->second.isTemplate && !g_freestanding &&
                         !globalUserToStringNS.count(closingNS)) {
                         const auto& fields = it->second.selfFields;
                         if (fields.empty()) {
@@ -1740,6 +1752,7 @@ public:
                 if (!closingNS.empty()) {
                     auto it = fileNSInfo.find(closingNS);
                     if (it != fileNSInfo.end() && it->second.hasSelf && !it->second.isTemplate &&
+                        (!g_freestanding || globalUserToStringNS.count(closingNS)) &&
                         !emittedUhcToString.count(closingNS)) {
                         emittedUhcToString.insert(closingNS);
                         out << "\ninline const char* uhc_tostring(" << closingNS
@@ -2298,7 +2311,14 @@ public:
         // The preamble is self-contained (own #include, guarded definitions), so it goes
         // at the very top. Placing it after the leading directives could put it inside
         // an #if block that is only active on one platform.
-        return (needsStdio ? "#include <stdio.h>\n" : "") + preamble.str() + outStr;
+        // Freestanding has no <stdio.h>: declare snprintf and let the program provide it
+        // (only a user toString that returns a format string needs it).
+        std::string stdio;
+        if (needsStdio)
+            stdio = g_freestanding
+                ? "extern \"C\" int snprintf(char*, __SIZE_TYPE__, const char*, ...);\n"
+                : "#include <stdio.h>\n";
+        return stdio + preamble.str() + outStr;
     }
 };
 
@@ -2474,6 +2494,7 @@ int main(int argc, char* argv[]) {
                 compilerFlags.push_back(arg);
             }
         } else if (!arg.empty() && arg[0] == '-') {
+            if (arg == "-ffreestanding") g_freestanding = true; // still passed to the compiler
             compilerFlags.push_back(arg);
             if (twoArgFlags.count(arg) && a + 1 < argc)
                 compilerFlags.push_back(argv[++a]);
@@ -2485,7 +2506,8 @@ int main(int argc, char* argv[]) {
     bool driverMode = !outputBinary.empty();
 
     // Auto-detect UHC stdlib prefix: UHC_HOME env > binary sibling > $HOME/.local > /usr/local
-    {
+    // Not in freestanding mode: libuhc and its headers need a hosted libc.
+    if (!g_freestanding) {
         fs::path prefix = findStdlibPrefix(argv[0]);
 
         if (!prefix.empty()) {

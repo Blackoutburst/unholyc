@@ -1,0 +1,25 @@
+// Compiled by test/transpiler/run.sh with -ffreestanding -nostdinc -nostdinc++.
+namespace Vec {
+    self { F32 x; F32 y; F32 z; F32 w }
+}
+
+U0 each(I32* a, I32 n, lambda block(I32) -> U0) {
+    for (I32 i = 0; i < n; i++) { block(a[i]) }
+}
+
+extern "C" U0 _start() {
+    Vec v = {1, 2, 3, 4}
+    Vec u = v.yx
+    I32 arr[3] = {1, 2, 3}
+    I32 sum = 0
+    each(arr, 3) { (n) -> sum += n }
+    (void)u
+    for (;;) {}
+}
+
+namespace Color {
+    self { U8 r; U8 g; U8 b }
+    const I8* toString(Color c) {
+        return "rgb(%d, %d, %d)", c.r, c.g, c.b
+    }
+}

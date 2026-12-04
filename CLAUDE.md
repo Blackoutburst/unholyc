@@ -185,6 +185,8 @@ Both `-Ipath` and `-I path` (space) forms are accepted for `-I` and `-L`.
 
 Generated `.cc` / `.hh` files carry `#line` directives, so C++ compiler errors point at the original `.uhc` / `.uhh` line (path relative to the working directory, absolute if outside it). While emitting, each source line break leaves a `\x01<line>\x02` marker; `resolveLineMarkers()` turns a marker into `#line` only where injected code has shifted output lines, and drops it otherwise.
 
+**Freestanding** (`-ffreestanding`, still passed on to the C++ compiler): generated code needs no libc or C++ standard library. No `#include <stdio.h>`, no auto-generated `toString` (`%T` on such a type prints `[object]`), and swizzle uses its own `__uhc_noref` in place of `<type_traits>`. A user `toString` that returns a format string gets an `extern "C" snprintf` declaration, and the program has to provide `snprintf`. The driver skips the stdlib prefix (no `-I`/`-L`/`-luhc`). Covered by `test/transpiler/freestanding`.
+
 ```
 unholyc --version
 ```
