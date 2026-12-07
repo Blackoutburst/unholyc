@@ -881,6 +881,8 @@ collectLambdaDeclsFromHH(const std::vector<Token>& tokens) {
 //   - `constructor(...)` / `destructor()` become `Name(...)` / `~Name()`
 //   - `constructor(this.x, this.y)` takes parameters of the fields' types and assigns them
 //   - `init { }` blocks become a private `__uhc_init()` called first in every constructor
+//   - a class whose constructors all take arguments still gets a default constructor
+//     (`constructor() = delete` opts out)
 //   - `object { }` members become static members (`Name.f()` → `Name::f()`)
 //   - a class with a destructor and no copy constructor cannot be copied; it gets a
 //     generated move constructor/assignment (the source of a move is zeroed, so the
@@ -1212,7 +1214,7 @@ static std::vector<Token> lowerBodies(const std::vector<Token>& t, std::unordere
         auto members = splitMembers(t, h.bodyOpen + 1, close);
 
         std::vector<Field> fields;
-        bool hasDtor = false, hasToString = false, userCopy = false;
+        bool hasDtor = false, hasToString = false, userCopy = false, hasDefaultCtor = false;
         int  ctorCount = 0;
         std::vector<std::pair<size_t, size_t>> inits; // body ranges of init blocks
         for (auto& m : members) {
@@ -1220,7 +1222,19 @@ static std::vector<Token> lowerBodies(const std::vector<Token>& t, std::unordere
                 Field f;
                 if (parseField(t, m, f, local)) fields.push_back(f);
             } else if (m.kind == MK::Dtor) hasDtor = true;
-            else if (m.kind == MK::Ctor) ctorCount++;
+            else if (m.kind == MK::Ctor) {
+                ctorCount++;
+                // zero-argument: no parameters, or every parameter has a default value
+                size_t lp = nextReal(t, m.f + 1);
+                size_t rp = matchClose(t, lp);
+                bool zeroArg = true;
+                for (auto& [pb, pe] : splitTop(t, lp + 1, rp)) {
+                    bool hasValue = false;
+                    for (size_t x = pb; x < pe; x++) if (isOp(t[x], "=")) { hasValue = true; break; }
+                    if (!hasValue && !realIn(t, pb, pe).empty()) { zeroArg = false; break; }
+                }
+                if (zeroArg) hasDefaultCtor = true;
+            }
             else if (m.kind == MK::Method && methodName(t, m) == "toString") hasToString = true;
         }
         auto findField = [&](const std::string& n) -> const Field* {
@@ -1346,6 +1360,11 @@ static std::vector<Token> lowerBodies(const std::vector<Token>& t, std::unordere
         access(false);
         if (ctorCount == 0 && (!inits.empty() || hasDtor)) {
             em.raw(N + "() { __uhc_init(); }"); em.sp();
+        } else if (ctorCount > 0 && !hasDefaultCtor) {
+            // Declaring any constructor drops C++'s implicit default one: put it back.
+            // `= default` turns into a deleted constructor when a member cannot be
+            // default-constructed, so it only fails where `Name x` is actually written.
+            em.raw(inits.empty() ? N + "() = default;" : N + "() { __uhc_init(); }"); em.sp();
         }
         if (hasDtor) { em.raw(specialMembers(N, fields, userCopy)); em.sp(); }
         o.push_back(t[close]);

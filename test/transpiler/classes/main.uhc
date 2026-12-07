@@ -132,6 +132,12 @@ I32 main() {
     }
     check(List<I32>.created == List<I32>.freed, "no leak / no double free across moves");   // `;`: a `{` block follows
 
+    // --- default constructor added when every constructor takes arguments ---
+    {
+        Vec2 z = Vec2()
+        check(z.x == 0 && z.y == 0, "generated default constructor")
+    }
+
     // --- out-of-line non-template class with copy constructor ---
     {
         Buffer x = Buffer(4)

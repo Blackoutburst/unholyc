@@ -99,7 +99,7 @@ class List<T> {                       // template<typename T> class List
 - `Name.member` / `Name<T>.member` → `Name::member`. A class name shadows a same-named namespace (e.g. the stdlib's `List`).
 - Class-typed parameters anywhere (`U0 f(List<I32> l)`) become `const List<I32>& __uhc_p_l` plus `List<I32>& l = const_cast<...>(__uhc_p_l)` at the top of the body: passed by reference, mutable, and temporaries/literals still bind.
 - Copy/move: no destructor → C++ defaults. With a destructor: copying is deleted unless there is a copy constructor `constructor(Name other)` (then copy assignment is generated); a move constructor/assignment is always generated (moves each field and zeroes the source).
-- A default constructor is generated only when there is no `constructor` and there is an `init` or a `destructor`; a plain-data class stays an aggregate (`Rgb c = {1, 2, 3}`).
+- Default constructor: a class with no `constructor` gets one when it has an `init` or a `destructor`; a plain-data class stays an aggregate (`Rgb c = {1, 2, 3}`). A class whose constructors all take arguments gets `Name() = default` (or one calling `init`), so `Name x` works without writing `constructor()`; opt out with `constructor() = delete`.
 - Out-of-line (non-template classes): declare in `.uhh`, define in `.uhc` as `Name.constructor(...) { }`, `Name.destructor() { }`, `U0 Name.method(...) { }`. `this.x` shorthand only works on in-class constructors. Template classes keep every body in the `.uhh`.
 - Trailing lambdas work on methods: `l.each() { (v) -> ... }`.
 - Not supported: inheritance, nested classes, constructor delegation.

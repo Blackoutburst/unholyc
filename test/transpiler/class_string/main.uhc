@@ -8,7 +8,7 @@
 class String {
     I8* text = nullptr
 
-    constructor() {}
+    // no constructor(): the transpiler adds String() = default
     constructor(const I8* s) { text = strdup(s) }
     constructor(String other) { text = strdup(other.text) }
     destructor() { free(text) }
