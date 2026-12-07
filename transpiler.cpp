@@ -1148,6 +1148,21 @@ static bool parseField(const std::vector<Token>& t, const Member& m, Field& f,
             f.isClassType = isClassName(x.value, local);
             break;
         }
+    // `Node<T>* head` / `List<T>& ref`: a pointer or reference, not a class object, so
+    // the generated move zeroes it in the source.
+    if (f.isClassType) {
+        int ang = 0;
+        for (auto& x : f.type) {
+            if (isOp(x, "<")) ang++;
+            else if (isOp(x, ">")) { if (ang) ang--; }
+            else if (isOp(x, ">>")) ang = ang > 2 ? ang - 2 : 0;
+            else if (ang == 0 && x.type == TK::OTHER &&
+                     x.value.find_first_of("*&") != std::string::npos) {
+                f.isClassType = false;
+                break;
+            }
+        }
+    }
     return true;
 }
 

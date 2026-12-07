@@ -54,6 +54,16 @@ I32 earlyReturn(U8 early) {
     return 2
 }
 
+// Pointer-to-class field: a move must zero it in the source (no double free)
+I32 ownerFrees = 0
+
+class Owner {
+    Vec2* p = nullptr
+
+    constructor(this.p)
+    destructor() { if (p) ownerFrees++ }
+}
+
 // Class params are references: the caller's object is modified ...
 U0 push3(List<I32> l) {
     l.add(1)
@@ -153,6 +163,18 @@ I32 main() {
         check(x.sum() == 8 && !(x == y), "operator+= on destructor class")
     }
     check(Buffer.live == 0, "buffers freed")
+
+    // --- move of a class with a pointer-to-class field ---
+    {
+        Vec2 v = Vec2(1, 2)
+        Owner a = Owner(&v)
+        Owner b = (Owner&&)a
+        check(a.p == nullptr && b.p == &v, "move zeroes pointer-to-class field")
+        Owner c = Owner(nullptr)
+        c = (Owner&&)b
+        check(c.p == &v, "move assignment takes pointer-to-class field")
+    }
+    check(ownerFrees == 1, "moved-from owner frees nothing")
 
     if (failures) return 1
     printf("classes: all tests passed\n")
