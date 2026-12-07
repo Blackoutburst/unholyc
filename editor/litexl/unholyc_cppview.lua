@@ -167,6 +167,78 @@ local function project_flags(src)
 end
 
 -- ---------------------------------------------------------------------------
+-- Headerless projects
+-- ---------------------------------------------------------------------------
+
+-- A headerless project spreads one source file over several generated files:
+-- shared layers (__uhc/fwd.hh, __uhc/types.hh) holding every file's types,
+-- plus X.decl.hh, X.hh and X.cc. The view shows the source's share of each,
+-- in include order, under a banner line per file.
+
+local BANNER = "// ── "
+
+-- Lines of a shared layer that belong to `want`: each block there opens with
+-- `#line N "file"`. The generated uhc_tostring fallback guard is skipped.
+local function shared_part(text, want)
+  local out, cur, skip = {}, nil, false
+  for line in (text .. "\n"):gmatch("(.-)\r?\n") do
+    local f = line:match('^#line%s+%d+%s+"(.-)"')
+    if f then cur = basename(f) end
+    if line:match("^#ifndef UHC_TOSTRING_DEFINED") then skip = true end
+    if not skip and cur == want then table.insert(out, line) end
+    if skip and line:match("^#endif") then skip = false end
+  end
+  -- Drop #line directives left with nothing after them.
+  while #out > 0 and (out[#out]:match("^%s*$") or out[#out]:match("^#line")) do
+    table.remove(out)
+  end
+  return out
+end
+
+-- Own file of the layer, minus `#pragma once`, leading blank lines and the
+-- uhc_tostring fallback guard.
+local function own_part(text)
+  local out, skip = {}, false
+  for line in (text .. "\n"):gmatch("(.-)\r?\n") do
+    if line:match("^#ifndef UHC_TOSTRING_DEFINED") then skip = true end
+    if not skip and not (#out == 0 and (line:match("^#pragma once") or line:match("^%s*$"))) then
+      table.insert(out, line)
+    end
+    if skip and line:match("^#endif") then skip = false end
+  end
+  while #out > 0 and out[#out]:match("^%s*$") do table.remove(out) end
+  return out
+end
+
+-- Combined view for `src`, or nil when the output is not headerless.
+local function headerless_view(out_dir, src)
+  local gen = out_dir .. PATHSEP .. "__uhc" .. PATHSEP
+  if not system.get_file_info(gen .. "types.hh") then return nil end
+  local want = basename(src)
+  local stem = want:gsub("%.uh[ch]$", "")
+  local parts = {
+    { "__uhc/fwd.hh",            gen .. "fwd.hh",   true },
+    { "__uhc/" .. stem .. ".decl.hh", gen .. stem .. ".decl.hh", false },
+    { "__uhc/types.hh",          gen .. "types.hh", true },
+    { stem .. ".hh",             out_dir .. PATHSEP .. stem .. ".hh", false },
+    { stem .. ".cc",             out_dir .. PATHSEP .. stem .. ".cc", false },
+  }
+  local out = {}
+  for _, p in ipairs(parts) do
+    local text = read_file(p[2])
+    local lines = text and (p[3] and shared_part(text, want) or own_part(text)) or {}
+    local skip = #lines == 0 or (#lines == 1 and lines[1]:match("^#include"))
+    if p[1] == stem .. ".cc" then skip = #lines == 0 end
+    if not skip then
+      if #out > 0 then table.insert(out, "") end
+      table.insert(out, BANNER .. p[1])
+      for _, l in ipairs(lines) do table.insert(out, l) end
+    end
+  end
+  return table.concat(out, "\n") .. "\n"
+end
+
+-- ---------------------------------------------------------------------------
 -- Read-only document holding the generated C++
 -- ---------------------------------------------------------------------------
 
@@ -225,7 +297,9 @@ function CppDoc:build_line_map(source_file)
   local cur, cur_file
   for i, line in ipairs(self.lines) do
     local n, f = line:match('^#line%s+(%d+)%s+"(.-)"')
-    if n then
+    if line:sub(1, #BANNER) == BANNER then
+      cur = nil -- a new generated file starts
+    elseif n then
       cur, cur_file = tonumber(n), basename(f)
     elseif cur then
       if cur_file == want then
@@ -330,7 +404,8 @@ local function refresh()
     if gen ~= state.generation or not view_is_open() then return end
 
     local rc = proc:returncode()
-    local text = rc == 0 and read_file(out_file) or nil
+    local text = nil
+    if rc == 0 then text = headerless_view(out_dir, src) or read_file(out_file) end
     if text then
       doc:set_content(text, out_file, src)
       state.last_line = nil

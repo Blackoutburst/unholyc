@@ -51,7 +51,10 @@ On save, the plugin runs `unholyc <file> <tmpdir>` in the background (transpile-
 single-file mode) with the source directory as working directory, plus the flags from
 the nearest `compile_flags.txt` at or above the source (the file the language server
 reads; relative `-I` paths resolve against its directory), then loads the
-generated `.cc` / `.hh` into the view. The output goes to
+generated `.cc` / `.hh` into the view. In a headerless project (no `.uhh`), one
+source is spread over several generated files, so the view shows the file's share
+of `__uhc/fwd.hh`, `__uhc/X.decl.hh`, `__uhc/types.hh` (its classes and structs),
+`X.hh` and `X.cc`, in that order, each under a `// ── <file>` banner. The output goes to
 `$TMPDIR/unholyc-cppview/<hash of source path>/`. The `#line` directives in the
 output map each C++ line back to its source line, which drives the cursor sync.
 
