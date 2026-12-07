@@ -528,6 +528,7 @@ struct FieldInfo {
 struct NSInfo {
     bool hasSelf         = false;
     bool hasUserToString = false;
+    bool memberToString  = false; // `tostring` in the self block: It::toString() member
     bool isTemplate      = false;
     std::vector<FieldInfo> selfFields;
 };
@@ -587,6 +588,19 @@ static std::unordered_map<std::string, NSInfo> collectNSInfo(const std::vector<T
             if (tok.type == TK::RPAREN) { selfParenDepth--; continue; }
         }
         if (tok.type != TK::IDENT) continue;
+
+        // `tostring "fmt", args` in the self block becomes a toString() member of It
+        // (seen before class lowering as `tostring "`, after it as `toString(`)
+        if (inSelfBlock && selfParenDepth == 0 && depth == 2 && !curNS.empty() &&
+            (tok.value == "tostring" || tok.value == "toString")) {
+            size_t n = skipWSIdx(tokens, i + 1);
+            if (n < tokens.size() && tokens[n].type ==
+                                         (tok.value == "tostring" ? TK::STRING : TK::LPAREN)) {
+                result[curNS].hasUserToString = true;
+                result[curNS].memberToString  = true;
+                continue;
+            }
+        }
 
         if (tok.value == "template") { seenTemplate = true; continue; }
 
@@ -1255,7 +1269,8 @@ static std::vector<Token> lowerBodies(const std::vector<Token>& t, std::unordere
 
         // template<typename T, U64 N> header from `class Name<T, U64 N>`
         std::string tplDecl, tplArgs;
-        if (h.tplOpen != SIZE_MAX) {
+        bool isTemplate = h.tplOpen != SIZE_MAX;
+        if (isTemplate) {
             em.id("template"); em.op("<");
             auto parts = splitTop(t, h.tplOpen + 1, h.tplClose);
             for (size_t pi = 0; pi < parts.size(); pi++) {
@@ -1275,6 +1290,32 @@ static std::vector<Token> lowerBodies(const std::vector<Token>& t, std::unordere
                 tplArgs += t[r.back()].value;
             }
             em.op(">"); em.sp();
+        } else if (size_t p = prevReal(t, i); p != SIZE_MAX && isOp(t[p], ">")) {
+            // C++ form `template<typename T, U64 N = 16> class Name`: the header is already
+            // copied; read it back for the uhc_tostring overload (defaults dropped).
+            size_t open = SIZE_MAX;
+            int depth = 0;
+            for (size_t k = p + 1; k-- > 0;) {
+                if (isOp(t[k], ">")) depth++;
+                else if (isOp(t[k], ">>")) depth += 2;
+                else if (isOp(t[k], "<") && --depth == 0) { open = k; break; }
+            }
+            size_t kw = open == SIZE_MAX ? SIZE_MAX : prevReal(t, open);
+            if (kw != SIZE_MAX && isIdent(t[kw], "template")) {
+                auto parts = splitTop(t, open + 1, p);
+                for (size_t pi = 0; pi < parts.size(); pi++) {
+                    auto r = realIn(t, parts[pi].first, parts[pi].second);
+                    size_t end = 0;
+                    while (end < r.size() && !isOp(t[r[end]], "=")) end++;
+                    if (end == 0) continue;
+                    if (!tplDecl.empty()) { tplDecl += ", "; tplArgs += ", "; }
+                    for (size_t k = 0; k < end; k++)
+                        tplDecl += (k > 0 ? " " : "") + cppType(t[r[k]].value);
+                    tplArgs += t[r[end - 1]].value;
+                    if (end >= 2 && isOp(t[r[end - 2]], "...")) tplArgs += "...";
+                }
+                isTemplate = true;
+            }
         }
         em.copy(t, i, h.nameIdx + 1);              // `class Name`
         em.keepLines(t, h.nameIdx + 1, h.bodyOpen);
@@ -1447,7 +1488,7 @@ static std::vector<Token> lowerBodies(const std::vector<Token>& t, std::unordere
 
         if (hasToString) {
             em.sp();
-            if (h.tplOpen == SIZE_MAX)
+            if (!isTemplate)
                 em.raw("inline const char* uhc_tostring(const " + N + "& __v) { return const_cast<" +
                        N + "&>(__v).toString(); }");
             else
@@ -1642,9 +1683,68 @@ static std::unordered_set<std::string> collectClassNames(const std::vector<Token
     return out;
 }
 
+namespace cls {
+
+// `tostring "fmt", args` as a member of a class body or a self block →
+// `const char* toString() { return "fmt", args; }` (the emitter turns that return into
+// snprintf). Contextual: only at the start of a member and followed by a string literal,
+// so `tostring` stays usable as an ordinary name.
+static std::vector<Token> lowerToStringKw(const std::vector<Token>& t) {
+    std::unordered_set<size_t> memberBraces;
+    for (size_t i = 0; i < t.size(); i++) {
+        Head h;
+        if (parseHead(t, i, h)) memberBraces.insert(h.bodyOpen);
+        else if (isIdent(t[i], "self")) {
+            size_t n = nextReal(t, i + 1);
+            if (n < t.size() && t[n].type == TK::LBRACE) memberBraces.insert(n);
+        }
+    }
+    if (memberBraces.empty()) return t;
+
+    std::vector<Token> o;
+    o.reserve(t.size());
+    std::vector<bool> scope; // per open brace: is it a member list?
+    for (size_t i = 0; i < t.size(); i++) {
+        const Token& k = t[i];
+        if (k.type == TK::LBRACE) { scope.push_back(memberBraces.count(i) > 0); o.push_back(k); continue; }
+        if (k.type == TK::RBRACE) { if (!scope.empty()) scope.pop_back(); o.push_back(k); continue; }
+        if (scope.empty() || !scope.back() || !isIdent(k, "tostring")) { o.push_back(k); continue; }
+        size_t n = nextReal(t, i + 1);
+        size_t p = prevReal(t, i);
+        bool memberStart = p == SIZE_MAX || t[p].type == TK::LBRACE || t[p].type == TK::RBRACE ||
+                           t[p].type == TK::SEMICOLON;
+        if (n >= t.size() || t[n].type != TK::STRING || !memberStart) { o.push_back(k); continue; }
+
+        int line = k.line;
+        auto add = [&](TK ty, const char* v) { o.push_back(Token{ty, v, line}); };
+        add(TK::IDENT, "const"); add(TK::OTHER, " "); add(TK::IDENT, "char"); add(TK::OTHER, "*");
+        add(TK::OTHER, " "); add(TK::IDENT, "toString"); add(TK::LPAREN, "("); add(TK::RPAREN, ")");
+        add(TK::OTHER, " "); add(TK::LBRACE, "{"); add(TK::OTHER, " "); add(TK::IDENT, "return");
+        add(TK::OTHER, " ");
+        // Copy `"fmt", args` up to the member's `;` (or the closing `}` of the scope).
+        int depth = 0;
+        size_t j = n;
+        for (; j < t.size(); j++) {
+            TK ty = t[j].type;
+            if (ty == TK::LPAREN || ty == TK::LBRACE) depth++;
+            else if (ty == TK::RPAREN) depth--;
+            else if (ty == TK::RBRACE) { if (depth == 0) break; depth--; }
+            else if (ty == TK::SEMICOLON && depth == 0) break;
+            o.push_back(t[j]);
+        }
+        add(TK::SEMICOLON, ";"); add(TK::OTHER, " "); add(TK::RBRACE, "}");
+        if (j < t.size() && t[j].type == TK::SEMICOLON) o.push_back(t[j]);
+        else add(TK::SEMICOLON, ";");
+        i = (j < t.size() && t[j].type == TK::SEMICOLON) ? j : j - 1;
+    }
+    return o;
+}
+
+} // namespace cls
+
 static std::vector<Token> lowerClasses(const std::vector<Token>& tokens,
                                        std::unordered_set<std::string>& local) {
-    auto a = cls::lowerBodies(tokens, local);
+    auto a = cls::lowerBodies(cls::lowerToStringKw(tokens), local);
     if (local.empty() && g_classes.empty()) return a;
     auto b = cls::lowerRefs(a, local);
     return cls::lowerParams(b, local);
@@ -2609,8 +2709,12 @@ public:
                         (!g_freestanding || globalUserToStringNS.count(closingNS)) &&
                         !emittedUhcToString.count(closingNS)) {
                         emittedUhcToString.insert(closingNS);
-                        out << "\ninline const char* uhc_tostring(" << closingNS
-                            << "::It v) { return " << closingNS << "::toString(v); }";
+                        if (it->second.memberToString)
+                            out << "\ninline const char* uhc_tostring(" << closingNS
+                                << "::It v) { return v.toString(); }";
+                        else
+                            out << "\ninline const char* uhc_tostring(" << closingNS
+                                << "::It v) { return " << closingNS << "::toString(v); }";
                     }
                 }
                 markStmtStart(true);

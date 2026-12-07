@@ -3,6 +3,7 @@ namespace Color {
         U8 r
         U8 g
         U8 b
+        tostring "rgb(%d,%d,%d)", r, g, b
     }
     Color gray(U8 v) { return {v, v, v} }
 }
@@ -19,4 +20,11 @@ class Tag {
 
 class Node {
     Tree* tree = nullptr
+}
+
+template<typename T>
+class Duo {
+    T a
+    T b
+    tostring "<%d|%d>", a, b
 }

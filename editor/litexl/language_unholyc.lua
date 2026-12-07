@@ -109,6 +109,7 @@ syntax.add {
     ["object"]       = "keyword",
     ["constructor"]  = "keyword",
     ["destructor"]   = "keyword",
+    ["tostring"]     = "keyword",
 
     ["void"]         = "keyword2",
     ["int"]          = "keyword2",

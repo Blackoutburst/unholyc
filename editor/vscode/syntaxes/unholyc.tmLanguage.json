@@ -108,7 +108,7 @@
         },
         {
           "name": "keyword.other.unholyc",
-          "match": "\\b(struct|union|enum|class|typedef|namespace|lambda|self|template|typename|using|sizeof|alignof|decltype|new|delete|operator|constructor|destructor|this)\\b"
+          "match": "\\b(struct|union|enum|class|typedef|namespace|lambda|self|template|typename|using|sizeof|alignof|decltype|new|delete|operator|constructor|destructor|tostring|this)\\b"
         },
         {
           "name": "keyword.other.unholyc",

@@ -1,3 +1,4 @@
+#include <string.h>
 I32 failures = 0
 
 U0 check(U8 ok, const I8* what) {
@@ -37,6 +38,9 @@ I32 main() {
     check(Tag.count == 1, "class static member across files")
     check(utilSeeded() == 5, "static initializer sees the static function above it")
     check(Util.tick() == 3, "function named like a C++ header namespace")
+    Duo<I32> duo = {1, 2}
+    check(strcmp(uhc_tostring(Color.gray(5)), "rgb(5,5,5)") == 0 &&
+          strcmp(uhc_tostring(duo), "<1|2>") == 0, "tostring member across files")
 #ifdef SHOUT
     check(shoutHere() == 0, "mid-file #undef stays in its own file")
 #else

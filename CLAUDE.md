@@ -91,7 +91,7 @@ class List<T> {                       // template<typename T> class List
     destructor() { free(data) }        // ~List(); must accept an all-zero object
     U0 add(T v) { this.data[len++] = v }   // `this.x` -> this->x (no `self` in classes)
     T& operator[](U64 i) { return data[i] }  // single-parameter operators
-    const I8* toString() { return "List(%llu)", len }   // %T hook
+    tostring "List(%llu)", len         // %T hook = const I8* toString() { return "List(%llu)", len }
     object { I32 created = 0 }         // static members: List.created / List<I32>.created
 }
 ```
@@ -139,6 +139,17 @@ Stored lambdas (`lambda x = ...`) and lambdas with non-void return types are not
 `%T` in any format string (Log calls, etc.) is rewritten to `%s` and the corresponding argument is wrapped in `uhc_tostring(...)`. Works both in regular code and inside lambda bodies.
 
 The transpiler auto-generates a `uhc_tostring` specialization for every namespace that defines a `toString` method. Namespaces without `toString` fall back to `"[object]"`.
+
+Shorthand: `tostring "fmt", args` as a member of a class or a `self` block is lowered (`cls::lowerToStringKw`) to `const I8* toString() { return "fmt", args }` (for `self`, a member of `It`; `uhc_tostring` then calls `v.toString()`). Contextual: only at the start of a member and followed by a string literal, so `tostring` stays a usable name. Works for template classes in both header forms (`class Name<T>` and `template<typename T> class Name`). Freestanding builds need the program to provide `snprintf`.
+
+```
+namespace Color {
+    self {
+        U8 r; U8 g; U8 b
+        tostring "rgb(%d, %d, %d)", r, g, b
+    }
+}
+```
 
 ```
 namespace Color {
