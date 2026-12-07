@@ -1,0 +1,35 @@
+#include <stdio.h>
+
+// Test: headerless project (no .uhh). Files are processed in name order, yet this
+// file's types hold types from later files by value.
+
+namespace Shape {
+    self {
+        Color fill              // by value, defined in z_color.uhc
+        I32 sides
+    }
+
+    Shape make(I32 sides, U8 shade = 7) {
+        Shape s
+        s.fill = Color.gray(shade)
+        s.sides = sides
+        return s
+    }
+
+    static I32 helper() { return 1 }    // same name in b_util.uhc: file-local
+}
+
+class Polygon {
+    Shape shape
+    Tag   tag                   // class by value, from z_color.uhc
+    I32 perimeter(I32 side) { return Util.twice(shape.sides) * side / 2 }  // other file's function
+    const I8* toString() { return "Polygon(%d)", shape.sides }
+}
+
+// Pointer cycle between files: only forward declarations needed
+class Tree {
+    Node* root = nullptr
+}
+
+static I32 counter = 100        // same name in b_util.uhc: file-local
+I32 shapeCounter() { return counter + Shape.helper() }

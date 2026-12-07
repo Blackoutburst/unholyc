@@ -1,0 +1,15 @@
+// Mid-file #undef is local to this file: other files keep the macro.
+#define SHOUT 1
+
+I32 macroFileMarker = 0
+
+#ifdef SHOUT
+#   undef SHOUT
+#endif
+I32 shoutHere() {
+#ifdef SHOUT
+    return 1
+#else
+    return 0
+#endif
+}

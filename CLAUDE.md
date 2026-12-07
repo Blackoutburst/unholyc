@@ -4,8 +4,8 @@ A custom programming language that transpiles to C++. The transpiler is a single
 
 ## File Extensions
 
-- `.uhc` — source files (equivalent to `.cpp`)
-- `.uhh` — header files (equivalent to `.hpp`)
+- `.uhc` — source files. A project with no `.uhh` is **headerless**: its headers are generated (see "Headerless Projects")
+- `.uhh` — legacy header files, still used by uhcstd / graphics until their rewrite. Do not add `.uhh` to headerless projects
 - **Never** search for or create `.c`, `.h`, `.cpp`, `.hpp` files for UHC code
 - Transpiler outputs `.cc` / `.hh` files (do not edit these)
 
@@ -172,6 +172,29 @@ unused I32 y = someValue
 - Full C/C++ interop — `#include` of C headers is allowed
 - Cross-platform conditionals: `#if defined(_WIN32)` / `#if defined(__linux__)`
 - Templates supported: `template<typename T>` (template-within-template method calls not supported)
+
+## Headerless Projects
+
+When the input directory holds no `.uhh`, `runHeaderless()` (namespace `hl` in `transpiler.cpp`) splits every `.uhc` (after semicolon injection + class lowering) into layers whose include graph has no cycles:
+
+```
+__uhc/fwd.hh      top-of-file #include/#define/#if of every file, forward decls of all types, enums, typedefs/usings
+__uhc/X.decl.hh   X's prototypes, extern globals, mid-file directives        (includes fwd only)
+__uhc/types.hh    fwd + every decl header + all types (self structs, classes, structs),
+                  sorted by by-value fields (hard deps) then other references (soft deps)
+X.hh              types + X's template / inline / lambda-taking bodies, const globals, then the .hh of files X uses
+X.cc              X.hh + X's ordinary definitions
+```
+
+- Every top-level declaration is exported; `static` ones and anonymous `namespace { }` blocks stay in the `.cc`.
+- Directives before a file's first declaration are shared (fwd.hh); later ones go in the file's decl header. `#include` of another project file is dropped.
+- A user prototype plus its definition in the same file: the prototype (with default args) is the declaration, defaults are stripped from the definition.
+- `U0 Ns.f() { }` outside its namespace gets a prototype inside `namespace Ns`.
+- Two types holding each other by value is an error (infinite size); pointer cycles are fine (forward decls).
+- Generated files are only rewritten when their content changes, so make/-MD skip unchanged code.
+- C++ code includes `X.hh` to use anything from `X.uhc`.
+- `--overlay <file> <buffer>` reads `<buffer>` in place of `<file>` (the language server checks unsaved edits with a whole-project transpile).
+- Covered by `test/transpiler/headerless` (and every single-file test, which is headerless too).
 
 ## Build System
 

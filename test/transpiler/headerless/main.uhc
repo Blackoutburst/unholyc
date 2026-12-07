@@ -1,0 +1,48 @@
+I32 failures = 0
+
+U0 check(U8 ok, const I8* what) {
+    if (!ok) {
+        printf("FAIL: %s\n", what)
+        failures++
+    }
+}
+
+I32 cppUsesUhc()
+
+I32 main() {
+    Shape s = Shape.make(4)
+    check(s.fill.r == 7 && s.sides == 4, "self struct holding a later file's type, default arg")
+    check(Shape.doubled(s) == 8, "namespace spread over two files")
+
+    Polygon p
+    p.shape = s
+    check(p.perimeter(3) == 12 && Util.calls == 1, "class inline body calls another file")
+    printf("%T %T\n", s, p)
+
+    Tree t
+    Node n
+    n.tree = &t
+    t.root = &n
+    check(t.root->tree == &t, "pointer cycle across files")
+
+    check(Util.biggest(3, 9) == 9 && Util.thrice(2) == 6, "template + out-of-namespace definition")
+    I32 xs[3] = {1, 2, 3}
+    I32 sum = 0
+    Util.each(xs, 3) { (x) -> sum += x }
+    check(sum == 6, "trailing lambda across files")
+
+    check(UTIL_MAGIC == 42 && LIMIT == 10, "macro and const from another file")
+    check(shapeCounter() == 101 && utilCounter() == 202, "static globals and functions stay file-local")
+    check(cppSquare(7) == 49 && cppUsesUhc() == 13, "C++ interop both ways")
+    check(Tag.count == 1, "class static member across files")
+    check(utilSeeded() == 5, "static initializer sees the static function above it")
+#ifdef SHOUT
+    check(shoutHere() == 0, "mid-file #undef stays in its own file")
+#else
+    check(0, "mid-file #undef leaked into other files")
+#endif
+
+    if (failures) return 1
+    printf("headerless: all tests passed\n")
+    return 0
+}

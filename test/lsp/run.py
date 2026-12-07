@@ -358,6 +358,46 @@ def main():
         else:
             print("SKIP  compile_flags.txt (c++ has no --target=x86_64-elf)")
 
+        # ---- headerless project (no .uhh): whole-project transpile + overlay ----
+        hl = tempfile.mkdtemp(prefix="uhc-lsp-hl-")
+        try:
+            lib_src = "namespace Lib {\n    I32 answer() { return 42 }\n}\n"
+            app_src = "I32 main() {\n    return Lib.answer()\n}\n"
+            for name, text in (("lib.uhc", lib_src), ("app.uhc", app_src)):
+                with open(os.path.join(hl, name), "w") as f:
+                    f.write(text)
+            h = Client([UHC, "--lsp"], hl)
+            h.request("initialize", {"processId": os.getpid(), "rootUri": uri(hl), "capabilities": {}})
+            h.notify("initialized", {})
+            app_uri = uri(os.path.join(hl, "app.uhc"))
+            h.notify("textDocument/didOpen", {"textDocument": {
+                "uri": app_uri, "languageId": "unholyc", "version": 1, "text": app_src}})
+            diags = h.wait_diagnostics(app_uri)
+            check(not [d for d in diags if d["severity"] == 1],
+                  "headerless: call into another file has no header and no error", diags)
+            bad = app_src.replace("Lib.answer()", "Lib.nope()")
+            h.notify("textDocument/didChange", {"textDocument": {"uri": app_uri, "version": 2},
+                                                "contentChanges": [{"text": bad}]})
+            diags = h.wait_diagnostics(app_uri)
+            check(any(d["severity"] == 1 and d["range"]["start"]["line"] == 1 for d in diags),
+                  "headerless: unsaved edit checked through --overlay (line 2)", diags)
+            # compile_flags.txt: relative include dirs resolve against its own directory
+            os.makedirs(os.path.join(hl, "third", "inc"))
+            with open(os.path.join(hl, "third", "inc", "extra.h"), "w") as f:
+                f.write("#define EXTRA_ANSWER 42\n")
+            with open(os.path.join(hl, "compile_flags.txt"), "w") as f:
+                f.write("-isystem\nthird/inc\n")
+            inc_src = "#include <extra.h>\n\nI32 main() {\n    return EXTRA_ANSWER\n}\n"
+            h.notify("textDocument/didChange", {"textDocument": {"uri": app_uri, "version": 3},
+                                                "contentChanges": [{"text": inc_src}]})
+            diags = h.wait_diagnostics(app_uri)
+            check(not [d for d in diags if d["severity"] == 1],
+                  "compile_flags.txt: relative -isystem resolved against its directory", diags)
+            h.request("shutdown", None)
+            h.notify("exit", None)
+        finally:
+            shutil.rmtree(hl, ignore_errors=True)
+
         # ---- protocol --------------------------------------------------------
         r = c.request("workspace/unknownThing", {})
         check(r.get("error", {}).get("code") == -32601, "unknown request -> MethodNotFound", r)

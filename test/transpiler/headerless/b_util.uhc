@@ -1,0 +1,35 @@
+#include <stdio.h>
+
+namespace Util {
+    I32 calls = 0
+    #define UTIL_MAGIC 42
+
+    I32 twice(I32 x) {
+        calls++
+        return x * 2
+    }
+
+    template<typename T>
+    T biggest(T a, T b) { return a > b ? a : b }
+
+    U0 each(I32* xs, I32 n, lambda block(I32) -> U0) {
+        for (I32 i = 0; i < n; i++) block(xs[i])
+    }
+
+    static I32 helper() { return 2 }
+}
+
+// Defined outside its namespace, old split style
+I32 Util.thrice(I32 x) { return x * 3 }
+
+const I32 LIMIT = 10
+static I32 counter = 200
+I32 utilCounter() { return counter + Util.helper() }
+
+// Implemented in C++ (interop.cpp)
+extern "C" I32 cppSquare(I32 x)
+
+// Source order kept: a static initializer calling a static function defined above it
+static I32 seed() { return 5 }
+static I32 seeded = seed()
+I32 utilSeeded() { return seeded }

@@ -1,0 +1,22 @@
+namespace Color {
+    self {
+        U8 r
+        U8 g
+        U8 b
+    }
+    Color gray(U8 v) { return {v, v, v} }
+}
+
+namespace Shape {
+    I32 doubled(Shape s) { return s.sides * 2 }
+}
+
+class Tag {
+    I32 id = 0
+    init { Tag.count++ }
+    object { I32 count = 0 }
+}
+
+class Node {
+    Tree* tree = nullptr
+}

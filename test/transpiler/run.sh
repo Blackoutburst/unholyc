@@ -52,6 +52,7 @@ run_test stdlib
 run_test brace_styles
 run_test classes
 run_test class_string
+run_test headerless
 
 # Transpile-only into the source directory, twice: the second run sees the first
 # run's .cc / .hh next to the sources and must neither crash nor copy them.

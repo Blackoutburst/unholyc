@@ -1549,14 +1549,35 @@ struct Server {
     // of <workspace>/compile_flags.txt (clangd's convention), so a project's target
     // (`--target=x86_64-elf`, -ffreestanding, -D...) lives with the project. Read on
     // every check: editing the file needs no server restart.
+    // Relative paths in include flags are relative to compile_flags.txt (as in clangd),
+    // not to the directory the check happens to run in.
     std::vector<std::string> checkFlags() const {
         std::vector<std::string> flags = compilerArgs;
         if (root.empty()) return flags;
         std::ifstream f(root / "compile_flags.txt");
+        static const std::vector<std::string> pathFlags = {
+            "-isystem", "-iquote", "-idirafter", "-include", "-I"  // longest first: -I is a prefix
+        };
+        auto absolute = [&](const std::string& p) {
+            fs::path q = p;
+            return q.is_relative() ? (root / q).lexically_normal().string() : p;
+        };
+        bool pathNext = false;
         std::string line;
         while (std::getline(f, line)) {
             line = trim(line);
-            if (!line.empty() && line[0] != '#') flags.push_back(line);
+            if (line.empty() || line[0] == '#') continue;
+            if (pathNext) { flags.push_back(absolute(line)); pathNext = false; continue; }
+            bool done = false;
+            for (auto& pf : pathFlags) {
+                if (line.rfind(pf, 0) != 0) continue;
+                std::string rest = trim(line.substr(pf.size()));
+                if (rest.empty()) { flags.push_back(pf); pathNext = true; }   // `-isystem` + next line
+                else flags.push_back(pf + absolute(rest));                     // `-isystem<dir>` / `-I <dir>`
+                done = true;
+                break;
+            }
+            if (!done) flags.push_back(line);
         }
         return flags;
     }
@@ -1587,19 +1608,12 @@ struct Server {
         bool freestanding = std::find(flags.begin(), flags.end(), "-ffreestanding") != flags.end();
         std::string uhcFlags = freestanding ? " -ffreestanding" : "";
 
-        std::string tout;
-        int rc = runCapture(checkRoot.string(), shq(self) + " " + shq(checkRoot.string()) + " " +
-                            shq(out.string()) + uhcFlags, tout);
-        if (rc != 0) {
-            byFile[path].push(diag(0, 0, 1, 1, "unholyc failed:\n" + trim(tout)));
-        } else {
-            fs::path rel = fs::relative(file, checkRoot, ec);
-            fs::path gen = out / rel;
-            gen.replace_extension(file.extension() == ".uhh" ? ".hh" : ".cc");
-
-            // Open document: check the editor buffer, not the file on disk. The buffer
-            // is written to a temp file and transpiled over the generated tree; -I the
-            // real directory so trailing-lambda helpers next to it are still known.
+        // Open document: check the editor buffer, not the file on disk. The buffer is
+        // written to a temp file and read in place of the file (--overlay) while the
+        // whole project is transpiled: in a headerless project an edit can change the
+        // generated headers every other file sees.
+        std::string overlay;
+        {
             bool        haveLive = false;
             std::string liveText;
             {
@@ -1611,18 +1625,21 @@ struct Server {
                 fs::path liveDir = tmpDir / "live";
                 fs::create_directories(liveDir, ec);
                 fs::path liveFile = liveDir / file.filename();
-                {
-                    std::ofstream lf(liveFile, std::ios::binary);
-                    lf << liveText;
-                }
-                liveKey = normPath(liveFile);
-                std::string lout;
-                int lrc = runCapture(checkRoot.string(),
-                                     shq(self) + " " + shq(liveFile.string()) + " " +
-                                     shq(gen.parent_path().string()) + " -I" +
-                                     shq(file.parent_path().string()) + uhcFlags, lout);
-                if (lrc != 0) byFile[path].push(diag(0, 0, 1, 1, "unholyc failed:\n" + trim(lout)));
+                std::ofstream lf(liveFile, std::ios::binary);
+                lf << liveText;
+                overlay = " --overlay " + shq(file.string()) + " " + shq(liveFile.string());
             }
+        }
+
+        std::string tout;
+        int rc = runCapture(checkRoot.string(), shq(self) + " " + shq(checkRoot.string()) + " " +
+                            shq(out.string()) + uhcFlags + overlay, tout);
+        if (rc != 0) {
+            byFile[path].push(diag(0, 0, 1, 1, "unholyc failed:\n" + trim(tout)));
+        } else {
+            fs::path rel = fs::relative(file, checkRoot, ec);
+            fs::path gen = out / rel;
+            gen.replace_extension(file.extension() == ".uhh" ? ".hh" : ".cc");
 
             std::string cmd = shq(cxx) + " -std=c++17 -fsyntax-only -x c++ -Wno-pragma-once-outside-header";
             for (auto it = fs::recursive_directory_iterator(out, ec);

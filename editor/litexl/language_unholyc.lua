@@ -91,9 +91,6 @@ syntax.add {
     ["namespace"]    = "keyword",
     ["lambda"]       = "keyword",
     ["self"]       = "keyword",
-    ["constructor"]  = "keyword",
-    ["destructor"]   = "keyword",
-    ["this"]         = "keyword",
     ["unused"]       = "keyword",
     ["deprecated"]   = "keyword",
     ["template"]     = "keyword",
@@ -109,6 +106,9 @@ syntax.add {
     ["private"]      = "keyword",
     ["protected"]    = "keyword",
     ["friend"]       = "keyword",
+    ["object"]       = "keyword",
+    ["constructor"]  = "keyword",
+    ["destructor"]   = "keyword",
 
     ["void"]         = "keyword2",
     ["int"]          = "keyword2",
@@ -124,6 +124,7 @@ syntax.add {
     ["ptrdiff_t"]    = "keyword2",
     ["intptr_t"]     = "keyword2",
     ["uintptr_t"]    = "keyword2",
+    ["this"]         = "keyword2",
 
     ["U0"]           = "keyword2",
     ["U8"]           = "keyword2",
