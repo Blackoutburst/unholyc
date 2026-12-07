@@ -79,6 +79,8 @@ class Buffer {
 
     U0 fill(U8 v)
     U32 sum()
+    U8 operator==(Buffer other)        // `=` in the name: still a method, not a field
+    U0 operator+=(U8 v)
 
     object {
         I32 live = 0

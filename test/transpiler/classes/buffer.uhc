@@ -25,3 +25,12 @@ U32 Buffer.sum() {
     for (U32 i = 0; i < size; i++) s += bytes[i]
     return s
 }
+
+U8 Buffer.operator==(Buffer other) {
+    if (size != other.size) return 0
+    return memcmp(bytes, other.bytes, size) == 0
+}
+
+U0 Buffer.operator+=(U8 v) {
+    for (U32 i = 0; i < size; i++) bytes[i] += v
+}

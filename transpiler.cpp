@@ -1054,6 +1054,8 @@ static std::vector<Member> splitMembers(const std::vector<Token>& t, size_t b, s
         else {
             m.kind = MK::Field;
             for (size_t j = m.f; j < end; j++) {
+                // `operator==(` / `operator+=(`: the `=` is part of the name
+                if (isIdent(t[j], "operator")) { m.kind = MK::Method; break; }
                 if (isOp(t[j], "=") || t[j].type == TK::LBRACE || t[j].type == TK::SEMICOLON) break;
                 if (t[j].type == TK::LPAREN) { m.kind = MK::Method; break; }
             }
@@ -2051,6 +2053,12 @@ class Transpiler {
         out << ") {" << transpileTokensToString(eb.bodyTokens) << "}";
     }
 
+    // Type built from a literal in `"lit" + expr`: the stdlib's self struct, or a
+    // `class String` (which shadows the namespace).
+    std::string stringCtor() const {
+        return namespaces.count("String") ? "String::It" : "String";
+    }
+
     std::string transpileTokensToString(const std::vector<Token>& toks) {
         std::ostringstream buf;
         //int pd = 0;
@@ -2150,7 +2158,7 @@ class Transpiler {
             if (tok.type == TK::STRING) {
                 size_t n = nextNonWSLocal(i + 1);
                 if (n < toks.size() && toks[n].type == TK::OTHER && toks[n].value == "+") {
-                    buf << "String::It(" << tok.value << ")";
+                    buf << stringCtor() << "(" << tok.value << ")";
                     i++;
                     continue;
                 }
@@ -2585,7 +2593,7 @@ public:
             if (tok.type == TK::STRING) {
                 size_t n = nextNonWS(i + 1);
                 if (n < tokens.size() && tokens[n].type == TK::OTHER && tokens[n].value == "+") {
-                    out << "String::It(" << tok.value << ")";
+                    out << stringCtor() << "(" << tok.value << ")";
                     i++;
                     lastIdentAtDepth0.clear();
                     continue;

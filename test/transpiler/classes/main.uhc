@@ -142,6 +142,9 @@ I32 main() {
         check(Buffer.live == 2, "init runs in out-of-line constructors")
         x = y                              // generated copy assignment
         check(x.sum() == 4 && x.bytes != y.bytes, "copy assignment is a deep copy")
+        check(x == y, "operator== on destructor class")
+        x += 1
+        check(x.sum() == 8 && !(x == y), "operator+= on destructor class")
     }
     check(Buffer.live == 0, "buffers freed")
 

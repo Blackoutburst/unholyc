@@ -1,0 +1,45 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// Test: a user `class String` shadows the stdlib's String namespace, and the
+// `"lit" + expr` sugar builds the class (not String::It) from the literal.
+
+class String {
+    I8* text = nullptr
+
+    constructor() {}
+    constructor(const I8* s) { text = strdup(s) }
+    constructor(String other) { text = strdup(other.text) }
+    destructor() { free(text) }
+
+    String operator+(String o) {
+        String r
+        r.text = (I8*)malloc(strlen(text) + strlen(o.text) + 1)
+        strcpy(r.text, text)
+        strcat(r.text, o.text)
+        return r
+    }
+}
+
+U8 show(String s, const I8* expect) {
+    return strcmp(s.text, expect) == 0
+}
+
+I32 main() {
+    String heap = String("42")
+    if (!show("Leak:" + heap, "Leak:42")) {
+        printf("FAIL: \"lit\" + class String\n")
+        return 1
+    }
+    I32 hits = 0
+    for (I32 i = 0; i < 2; i++) {
+        if (show("n=" + heap, "n=42")) hits++
+    }
+    if (hits != 2) {
+        printf("FAIL: \"lit\" + class String in a loop\n")
+        return 1
+    }
+    printf("class_string: all tests passed\n")
+    return 0
+}
