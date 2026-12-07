@@ -36,6 +36,7 @@ I32 main() {
     check(cppSquare(7) == 49 && cppUsesUhc() == 13, "C++ interop both ways")
     check(Tag.count == 1, "class static member across files")
     check(utilSeeded() == 5, "static initializer sees the static function above it")
+    check(Util.tick() == 3, "function named like a C++ header namespace")
 #ifdef SHOUT
     check(shoutHere() == 0, "mid-file #undef stays in its own file")
 #else

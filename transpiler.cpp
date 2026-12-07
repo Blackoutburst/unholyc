@@ -68,6 +68,11 @@ static const std::unordered_set<std::string> PREFIX_KW = {
     "private" // class member prefix: `private U32 x`
 };
 
+// Names of functions that take a trailing `lambda` parameter, from every scanned file
+// (filled in main()). Used to tell `f(x)` + newline + `{` (trailing lambda) from a
+// call followed by a plain scope block.
+static std::unordered_set<std::string> g_lambdaCallees;
+
 static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tokens) {
     std::vector<Token> out;
     out.reserve(tokens.size() + 64);
@@ -81,6 +86,28 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
     std::vector<bool> initBraceStack;
     // true = this brace is the body of a `do`
     std::vector<bool> doBraceStack;
+    // true = this brace level is (inside) a function body
+    std::vector<bool> fnBodyStack;
+
+    // Functions in this file that take a trailing lambda: `name(... lambda ...)`
+    std::unordered_set<std::string> lambdaCallees = g_lambdaCallees;
+    for (size_t i = 0; i < tokens.size(); i++) {
+        if (tokens[i].type != TK::IDENT || tokens[i].value != "lambda") continue;
+        int depth = 0;
+        for (size_t k = i; k-- > 0;) {
+            if (tokens[k].type == TK::RPAREN) depth++;
+            else if (tokens[k].type == TK::LPAREN) {
+                if (depth > 0) { depth--; continue; }
+                size_t n = k;
+                while (n > 0 && (tokens[n - 1].type == TK::OTHER &&
+                                 !tokens[n - 1].value.empty() &&
+                                 std::isspace((unsigned char)tokens[n - 1].value[0]))) n--;
+                if (n > 0 && tokens[n - 1].type == TK::IDENT) lambdaCallees.insert(tokens[n - 1].value);
+                break;
+            } else if (tokens[k].type == TK::LBRACE || tokens[k].type == TK::RBRACE ||
+                       tokens[k].type == TK::SEMICOLON) break;
+        }
+    }
     bool afterDoBlock   = false; // the previous real token closed a `do { }` body
     bool doWhilePending = false; // saw the `while` of a do-while; its (...) ends a statement
 
@@ -181,6 +208,21 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
         // declaration before it (`namespace Bar`, `I32 main()`, `Point p`,
         // `return`, `f(x)` + trailing lambda). After a literal, `]`, `++` or `}`
         // the statement is complete and the `{` opens a plain scope block.
+        // Inside a function body, `f(x)` + `{` is a trailing lambda only when f takes a
+        // lambda; otherwise the call is complete and the `{` opens a scope block.
+        if (next.type == TK::LBRACE && prev.type == TK::RPAREN &&
+            !fnBodyStack.empty() && fnBodyStack.back() && lastReal >= 0 && &prev == &out[lastReal]) {
+            int depth = 0;
+            for (int k = lastReal; k >= 0; k--) {
+                if (out[k].type == TK::RPAREN) depth++;
+                else if (out[k].type == TK::LPAREN && --depth == 0) {
+                    int c = prevRealIdx(k);
+                    if (c >= 0 && out[c].type == TK::IDENT && !lambdaCallees.count(out[c].value))
+                        return false;
+                    break;
+                }
+            }
+        }
         if (next.type == TK::LBRACE &&
             (prev.type == TK::IDENT || prev.type == TK::RPAREN))
             return true;
@@ -419,9 +461,19 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
                 }
             }
             initBraceStack.push_back(isInit);
+            {
+                // A code block after `)` outside any function body opens one
+                bool parentFn = !fnBodyStack.empty() && fnBodyStack.back();
+                int pr2 = lastReal >= 0 ? lastReal : prevRealIdx((int)out.size());
+                bool afterParen = pr2 >= 0 && (out[pr2].type == TK::RPAREN ||
+                    (out[pr2].type == TK::IDENT && (out[pr2].value == "const" ||
+                     out[pr2].value == "noexcept" || out[pr2].value == "override")));
+                fnBodyStack.push_back(parentFn || (!isInit && afterParen));
+            }
             doBraceStack.push_back(isDo);
         } else if (tok.type == TK::RBRACE) {
             if (!initBraceStack.empty()) initBraceStack.pop_back();
+            if (!fnBodyStack.empty()) fnBodyStack.pop_back();
             if (!doBraceStack.empty()) {
                 afterDoBlock = doBraceStack.back();
                 doBraceStack.pop_back();
@@ -1055,10 +1107,14 @@ static std::vector<Member> splitMembers(const std::vector<Token>& t, size_t b, s
         else if (isIdent(t[m.f], "object") && nBrace)      m.kind = MK::Object;
         else {
             m.kind = MK::Field;
+            int ang = 0; // `template<U64 N = 16>`: an `=` inside <...> is not an initializer
             for (size_t j = m.f; j < end; j++) {
                 // `operator==(` / `operator+=(`: the `=` is part of the name
                 if (isIdent(t[j], "operator")) { m.kind = MK::Method; break; }
-                if (isOp(t[j], "=") || t[j].type == TK::LBRACE || t[j].type == TK::SEMICOLON) break;
+                if (isOp(t[j], "<")) { ang++; continue; }
+                if (isOp(t[j], ">")) { if (ang) ang--; continue; }
+                if (ang == 0 && (isOp(t[j], "=") || t[j].type == TK::LBRACE ||
+                                 t[j].type == TK::SEMICOLON)) break;
                 if (t[j].type == TK::LPAREN) { m.kind = MK::Method; break; }
             }
         }
@@ -1582,6 +1638,52 @@ static std::vector<Token> lowerClasses(const std::vector<Token>& tokens,
 // Set by -ffreestanding: generated code must not need libc or the C++ standard library
 // (no <stdio.h>, no auto-generated toString), and the driver does not link libuhc.
 static bool g_freestanding = false;
+
+// Namespaces that define a self struct (UHC `self { }`, or `struct It` in a generated
+// .hh), at any nesting depth. Only these expand a bare `Name` to `Name::It`; any other
+// namespace (e.g. `namespace __begin` in a C++ library header) only gets `Ns.x` → `Ns::x`.
+static std::unordered_set<std::string> g_selfNamespaces;
+
+static std::unordered_set<std::string> collectSelfNamespaces(const std::vector<Token>& t) {
+    std::unordered_set<std::string> out;
+    std::vector<std::pair<std::string, int>> stack; // namespace name, brace depth inside it
+    std::string pending;
+    int depth = 0;
+    auto next = [&](size_t k) {
+        k++;
+        while (k < t.size() && (isWSTok(t[k]) || t[k].type == TK::LINE_COMMENT ||
+                                t[k].type == TK::BLOCK_COMMENT)) k++;
+        return k;
+    };
+    for (size_t i = 0; i < t.size(); i++) {
+        const Token& x = t[i];
+        if (x.type == TK::LBRACE) {
+            depth++;
+            if (!pending.empty()) { stack.push_back({pending, depth}); pending.clear(); }
+            continue;
+        }
+        if (x.type == TK::RBRACE) {
+            if (!stack.empty() && stack.back().second == depth) stack.pop_back();
+            depth--;
+            continue;
+        }
+        if (x.type != TK::IDENT) continue;
+        if (x.value == "namespace") {
+            size_t n = next(i);
+            size_t b = n < t.size() ? next(n) : t.size();
+            if (n < t.size() && t[n].type == TK::IDENT && b < t.size() && t[b].type == TK::LBRACE)
+                pending = t[n].value;
+            continue;
+        }
+        if (stack.empty() || stack.back().second != depth) continue;
+        size_t n = next(i);
+        if (n >= t.size()) continue;
+        if ((x.value == "self" && t[n].type == TK::LBRACE) ||
+            (x.value == "struct" && t[n].type == TK::IDENT && t[n].value == "It"))
+            out.insert(stack.back().first);
+    }
+    return out;
+}
 
 class Transpiler {
     const std::vector<Token>&              tokens;
@@ -2272,7 +2374,7 @@ class Transpiler {
                             }
                             continue;
                         }
-                    } else if (!prevMeaningfulIs(i, "namespace")) {
+                    } else if (!prevMeaningfulIs(i, "namespace") && g_selfNamespaces.count(v)) {
                         // If followed by ::, user wrote explicit scope — pass through as-is
                         size_t nextCheck = nextNonWSLocal(i + 1);
                         if (nextCheck < toks.size() && toks[nextCheck].type == TK::SCOPE) {
@@ -2937,7 +3039,7 @@ public:
                             if (parenDepth == 0) lastIdentAtDepth0 = qualified;
                             continue;
                         }
-                    } else if (!prevMeaningfulIs(i, "namespace")) {
+                    } else if (!prevMeaningfulIs(i, "namespace") && g_selfNamespaces.count(v)) {
                         // If followed by ::, user wrote explicit scope (e.g. Namespace::It).
                         // In a function param list, still add & so it's passed by reference.
                         {
@@ -4197,6 +4299,8 @@ int main(int argc, char* argv[]) {
                 auto tokens = Lexer(src).tokenize();
                 auto ns     = collectNamespaces(tokens);
                 globalNS.insert(ns.begin(), ns.end());
+                auto sn     = collectSelfNamespaces(tokens);
+                g_selfNamespaces.insert(sn.begin(), sn.end());
                 // Hand-written C/C++ headers keep their classes' by-value parameters.
                 if (ext == ".uhc" || ext == ".uhh" || ext == ".hh") {
                     auto cn = collectClassNames(tokens);
@@ -4242,6 +4346,11 @@ int main(int argc, char* argv[]) {
     scanLambdas(inRoot);
     for (auto& incDir : includeDirs)
         scanLambdas(incDir);
+    for (auto& [key, lr] : globalLambdas) {
+        const std::string& c = lr.calleeName;
+        size_t p = c.rfind("::");
+        g_lambdaCallees.insert(p == std::string::npos ? c : c.substr(p + 2));
+    }
 
     static const std::unordered_set<std::string> copyExts = {
         ".c", ".cpp", ".cc", ".h", ".hpp", ".hh"

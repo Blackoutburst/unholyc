@@ -166,7 +166,7 @@ unused I32 y = someValue
 
 - Semicolons are **optional** — the transpiler inserts them automatically
 - A statement continues onto the next line when that line starts with a binary operator (`+ - / % & | ^ < > = , ? :`, `!=`) or `.`; a line starting with `*` or `(` begins a new statement
-- Brace placement is free: K&R, Allman (`{` on its own line) and GNU-indented braces all work, for headers, control flow, initializers (`Foo f =` ⏎ `{ .a = 1 }`) and trailing lambdas. A `{` opening a line attaches to the previous line when that line ends with an identifier or `)`; after a literal, `]`, `++` or `}` it opens a plain scope block. So a bare scope block right after a call needs an explicit `;` (`f();` ⏎ `{ ... }`). Covered by `test/transpiler/brace_styles`
+- Brace placement is free: K&R, Allman (`{` on its own line) and GNU-indented braces all work, for headers, control flow, initializers (`Foo f =` ⏎ `{ .a = 1 }`) and trailing lambdas. A `{` opening a line attaches to the previous line when that line ends with an identifier or `)`; after a literal, `]`, `++` or `}` it opens a plain scope block. Inside a function body, a `{` line after `f(...)` is a trailing lambda only when `f` takes a `lambda` parameter (names from every scanned file, `g_lambdaCallees`, plus the current file); after any other call it opens a plain scope block, no `;` needed. Covered by `test/transpiler/brace_styles`
 - `Ns.name` becomes `Ns::name`; a further `.` stays a member access (`Config.current.width`) unless `name` is itself a namespace
 - `++` / `--` (post-increment/decrement) work as statements
 - Full C/C++ interop — `#include` of C headers is allowed

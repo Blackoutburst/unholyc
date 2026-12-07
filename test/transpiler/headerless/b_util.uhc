@@ -17,6 +17,9 @@ namespace Util {
     }
 
     static I32 helper() { return 2 }
+
+    // Same name as `namespace tick` in vendor.hpp: still a plain function
+    I32 tick() { return 3 }
 }
 
 // Defined outside its namespace, old split style

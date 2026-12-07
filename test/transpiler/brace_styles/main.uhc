@@ -119,6 +119,8 @@ extern "C" I32 bsTwice(I32 x) { return x * 2 }
 extern "C" I32 bsPlus(I32 a, I32 b) { return a + b }
 extern "C" I32 bsNeg(I32 x) { return -x }
 
+U0 bsZero(I32* p) { *p = 0 }
+
 I32 main()
 {
     // initializers with `{` on the next line (designated, positional, nested)
@@ -250,6 +252,14 @@ I32 main()
         scoped += inner
     }
     CHECK(scoped == 3, "bare scope block")
+
+    // scope block on the line after a call to a function that takes no lambda: no ; needed
+    I32 afterCall = 7
+    bsZero(&afterCall)
+    {
+        afterCall += 5
+    }
+    CHECK(afterCall == 5, "scope block right after a plain call")
 
     // C++ lambda with Allman body
     auto twice = [&](I32 x)
