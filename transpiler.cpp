@@ -64,7 +64,8 @@ static const std::unordered_set<std::string> PREFIX_KW = {
     "inline","extern","constexpr","constinit","consteval","mutable","register",
     "thread_local","virtual","friend","explicit","typename","new","unused",
     "deprecated","operator","sizeof","alignof","case","export",
-    "asm","__asm","__asm__"
+    "asm","__asm","__asm__",
+    "private" // class member prefix: `private U32 x`
 };
 
 static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tokens) {
@@ -227,6 +228,25 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
                tokens[k + 1].type == TK::OTHER && tokens[k + 1].value == ">";
     };
 
+    // `class Name<T, U> {` - the < > is the template parameter list of a UHC class head
+    auto isClassTemplateHead = [&](int idx) -> bool {
+        int depth = 0;
+        for (int k = idx; k >= 0; k--) {
+            const Token& t = out[k];
+            if (t.type == TK::SEMICOLON || t.type == TK::LBRACE || t.type == TK::RBRACE)
+                return false;
+            if (t.type != TK::OTHER) continue;
+            if (t.value == ">") depth++;
+            else if (t.value == "<" && --depth == 0) {
+                int q = prevRealIdx(k);
+                if (q < 0 || out[q].type != TK::IDENT) return false;
+                int r = prevRealIdx(q);
+                return r >= 0 && out[r].type == TK::IDENT && out[r].value == "class";
+            }
+        }
+        return false;
+    };
+
     // `= Type{...}`, `, Type{...}`, `return Ns.Type{...}` - a braced temporary, not a block.
     // idx is the identifier right before the '{' at original index braceIdx.
     auto isBracedInitExpr = [&](int idx, size_t braceIdx) -> bool {
@@ -386,6 +406,9 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
                 } else if (prev.type == TK::RPAREN || prev.type == TK::RBRACE ||
                            prev.type == TK::SEMICOLON ||
                            (prev.type == TK::OTHER && prev.value == ":")) {
+                    isInit = false;
+                } else if (prev.type == TK::OTHER && prev.value == ">" &&
+                           isClassTemplateHead(pr)) {
                     isInit = false;
                 } else if (prev.type == TK::STRING) {
                     // `extern "C" {` is a linkage block of declarations, not an initializer
@@ -846,6 +869,693 @@ collectLambdaDeclsFromHH(const std::vector<Token>& tokens) {
         }
     }
     return result;
+}
+
+// ---------------------------------------------------------------------------
+// Classes
+//
+// `class Name { ... }` / `class Name<T> { ... }` is lowered at token level, after
+// semicolon injection and before the main emitter, into an ordinary C++ class that
+// the emitter then translates like any other code:
+//   - members are public unless prefixed with `private`
+//   - `constructor(...)` / `destructor()` become `Name(...)` / `~Name()`
+//   - `constructor(this.x, this.y)` takes parameters of the fields' types and assigns them
+//   - `init { }` blocks become a private `__uhc_init()` called first in every constructor
+//   - `object { }` members become static members (`Name.f()` → `Name::f()`)
+//   - a class with a destructor and no copy constructor cannot be copied; it gets a
+//     generated move constructor/assignment (the source of a move is zeroed, so the
+//     destructor must accept an all-zero object)
+//   - `toString()` feeds %T through a uhc_tostring overload
+// Anywhere in a file, a parameter of class type `Name n` becomes `const Name& __uhc_p_n`
+// and the body starts with `Name& n = const_cast<Name&>(__uhc_p_n)`: passed by
+// reference like a self struct, and temporaries / literals still bind to it.
+// ---------------------------------------------------------------------------
+
+// Class names from every scanned .uhc / .uhh / .hh file (filled in main()).
+static std::unordered_set<std::string> g_classes;
+
+namespace cls {
+
+static bool isTrivia(const Token& t) {
+    return isWSTok(t) || t.type == TK::LINE_COMMENT || t.type == TK::BLOCK_COMMENT;
+}
+static size_t nextReal(const std::vector<Token>& t, size_t i) {
+    while (i < t.size() && isTrivia(t[i])) i++;
+    return i;
+}
+static size_t prevReal(const std::vector<Token>& t, size_t i) {
+    while (i-- > 0) if (!isTrivia(t[i])) return i;
+    return SIZE_MAX;
+}
+static bool isOp(const Token& t, const char* v) { return t.type == TK::OTHER && t.value == v; }
+static bool isIdent(const Token& t, const char* v) { return t.type == TK::IDENT && t.value == v; }
+
+// Index of the token closing the bracket opened at `open` (`{`, `(` or `<`); t.size() if none.
+static size_t matchClose(const std::vector<Token>& t, size_t open) {
+    int depth = 0;
+    bool angle = t[open].type == TK::OTHER;
+    TK o = t[open].type, c = o == TK::LBRACE ? TK::RBRACE : TK::RPAREN;
+    for (size_t k = open; k < t.size(); k++) {
+        if (t[k].type == TK::END) break;
+        if (angle) {
+            if (isOp(t[k], "<")) depth++;
+            else if (isOp(t[k], ">")) { if (--depth == 0) return k; }
+            else if (t[k].type == TK::SEMICOLON || t[k].type == TK::LBRACE ||
+                     t[k].type == TK::RBRACE) break;
+        } else if (t[k].type == o) depth++;
+        else if (t[k].type == c && --depth == 0) return k;
+    }
+    return t.size();
+}
+
+struct Head {
+    std::string name;
+    size_t nameIdx  = 0;
+    size_t tplOpen  = SIZE_MAX, tplClose = SIZE_MAX;
+    size_t bodyOpen = 0;
+};
+
+// `class Name {` or `class Name<...> {`; not `enum class`, `template<class T>`, `friend class`.
+static bool parseHead(const std::vector<Token>& t, size_t i, Head& h) {
+    if (!isIdent(t[i], "class")) return false;
+    size_t p = prevReal(t, i);
+    if (p != SIZE_MAX && (isIdent(t[p], "enum") || isIdent(t[p], "friend") ||
+                          isOp(t[p], "<") || isOp(t[p], ","))) return false;
+    size_t n = nextReal(t, i + 1);
+    if (n >= t.size() || t[n].type != TK::IDENT) return false;
+    h.name = t[n].value;
+    h.nameIdx = n;
+    size_t k = nextReal(t, n + 1);
+    if (k < t.size() && isOp(t[k], "<")) {
+        size_t c = matchClose(t, k);
+        if (c >= t.size()) return false;
+        h.tplOpen = k; h.tplClose = c;
+        k = nextReal(t, c + 1);
+    }
+    if (k >= t.size() || t[k].type != TK::LBRACE) return false;
+    h.bodyOpen = k;
+    return true;
+}
+
+static bool isClassName(const std::string& n, const std::unordered_set<std::string>& local) {
+    return g_classes.count(n) || local.count(n);
+}
+
+// Split [b, e) at commas that are not nested in () <> {} [].
+static std::vector<std::pair<size_t, size_t>> splitTop(const std::vector<Token>& t, size_t b, size_t e) {
+    std::vector<std::pair<size_t, size_t>> parts;
+    int depth = 0;
+    size_t s = b;
+    for (size_t k = b; k < e; k++) {
+        const Token& x = t[k];
+        if (x.type == TK::LPAREN || x.type == TK::LBRACE || isOp(x, "<") || isOp(x, "[")) depth++;
+        else if (x.type == TK::RPAREN || x.type == TK::RBRACE || isOp(x, ">") || isOp(x, "]")) depth--;
+        else if (depth == 0 && isOp(x, ",")) { parts.push_back({s, k}); s = k + 1; }
+    }
+    if (s < e || !parts.empty()) parts.push_back({s, e});
+    return parts;
+}
+
+static std::vector<size_t> realIn(const std::vector<Token>& t, size_t b, size_t e) {
+    std::vector<size_t> r;
+    for (size_t k = b; k < e; k++) if (!isTrivia(t[k])) r.push_back(k);
+    return r;
+}
+
+struct Emitter {
+    std::vector<Token>& o;
+    int line = 1;
+    void tok(TK type, const std::string& v) { o.push_back({type, v, line}); }
+    void id(const std::string& v)  { tok(TK::IDENT, v); }
+    void op(const std::string& v)  { tok(TK::OTHER, v); }
+    void sp()                      { tok(TK::OTHER, " "); }
+    // Verbatim C++ text; must not start with whitespace (the emitter would treat it as such).
+    void raw(const std::string& v) { tok(TK::OTHER, v); }
+    void copy(const std::vector<Token>& t, size_t b, size_t e) {
+        for (size_t k = b; k < e; k++) o.push_back(t[k]);
+    }
+    // Drop [b, e) but keep its line breaks so the following lines keep their numbers.
+    void keepLines(const std::vector<Token>& t, size_t b, size_t e) {
+        std::string nl;
+        for (size_t k = b; k < e; k++)
+            for (char ch : t[k].value)
+                if (ch == '\n' && t[k].type != TK::STRING && t[k].type != TK::CHAR_LIT) nl += '\n';
+        if (!nl.empty()) o.push_back({TK::OTHER, nl, line});
+    }
+    void initCall() { id("__uhc_init"); tok(TK::LPAREN, "("); tok(TK::RPAREN, ")"); tok(TK::SEMICOLON, ";"); }
+};
+
+struct Field {
+    std::string name;
+    bool isArray     = false;
+    bool isClassType = false;
+    std::vector<Token> type;
+};
+
+enum class MK { Field, Method, Ctor, Dtor, Init, Object };
+
+struct Member {
+    MK     kind;
+    bool   priv;
+    size_t b, f, e; // f = first real token after `private`
+};
+
+// Members of a class body / object block in [b, e): each ends at a `;` or at the `}`
+// closing its body (plus a following `;`).
+static std::vector<Member> splitMembers(const std::vector<Token>& t, size_t b, size_t e) {
+    std::vector<Member> ms;
+    size_t k = b;
+    while (k < e) {
+        if (isTrivia(t[k])) { k++; continue; }
+        size_t start = k, end = e;
+        int depth = 0;
+        for (size_t j = k; j < e; j++) {
+            TK ty = t[j].type;
+            if (ty == TK::LPAREN || ty == TK::LBRACE) depth++;
+            else if (ty == TK::RPAREN) depth--;
+            else if (ty == TK::RBRACE) {
+                if (--depth == 0) {
+                    size_t n = nextReal(t, j + 1);
+                    end = (n < e && t[n].type == TK::SEMICOLON) ? n + 1 : j + 1;
+                    break;
+                }
+            } else if (ty == TK::SEMICOLON && depth == 0) { end = j + 1; break; }
+        }
+        Member m;
+        m.b = start; m.e = end; m.priv = false; m.f = start;
+        if (isIdent(t[m.f], "private")) { m.priv = true; m.f = nextReal(t, m.f + 1); }
+        size_t n = nextReal(t, m.f + 1);
+        bool nParen = n < e && t[n].type == TK::LPAREN;
+        bool nBrace = n < e && t[n].type == TK::LBRACE;
+        if (isIdent(t[m.f], "constructor") && nParen)      m.kind = MK::Ctor;
+        else if (isIdent(t[m.f], "destructor") && nParen)  m.kind = MK::Dtor;
+        else if (isIdent(t[m.f], "init") && nBrace)        m.kind = MK::Init;
+        else if (isIdent(t[m.f], "object") && nBrace)      m.kind = MK::Object;
+        else {
+            m.kind = MK::Field;
+            for (size_t j = m.f; j < end; j++) {
+                if (isOp(t[j], "=") || t[j].type == TK::LBRACE || t[j].type == TK::SEMICOLON) break;
+                if (t[j].type == TK::LPAREN) { m.kind = MK::Method; break; }
+            }
+        }
+        ms.push_back(m);
+        k = end;
+    }
+    return ms;
+}
+
+static bool parseField(const std::vector<Token>& t, const Member& m, Field& f,
+                       const std::unordered_set<std::string>& local) {
+    if (isIdent(t[m.f], "static") || isIdent(t[m.f], "typedef") || isIdent(t[m.f], "using"))
+        return false;
+    size_t term = m.e;
+    int depth = 0;
+    for (size_t j = m.f; j < m.e; j++) {
+        if (isOp(t[j], "<")) depth++;
+        else if (isOp(t[j], ">")) depth--;
+        else if (depth == 0 && (isOp(t[j], "=") || isOp(t[j], "[") || isOp(t[j], ",") ||
+                                isOp(t[j], ":") || t[j].type == TK::LBRACE ||
+                                t[j].type == TK::SEMICOLON)) { term = j; break; }
+    }
+    size_t n = prevReal(t, term);
+    if (n == SIZE_MAX || n <= m.f || t[n].type != TK::IDENT) return false;
+    f.name    = t[n].value;
+    f.isArray = term < m.e && isOp(t[term], "[");
+    f.type.assign(t.begin() + m.f, t.begin() + n);
+    while (!f.type.empty() && isTrivia(f.type.back())) f.type.pop_back();
+    for (auto& x : f.type)
+        if (x.type == TK::IDENT && x.value != "const" && x.value != "volatile") {
+            f.isClassType = isClassName(x.value, local);
+            break;
+        }
+    return true;
+}
+
+// Name of a method: the identifier before its first `(`.
+static std::string methodName(const std::vector<Token>& t, const Member& m) {
+    for (size_t j = m.f; j < m.e; j++)
+        if (t[j].type == TK::LPAREN) {
+            size_t p = prevReal(t, j);
+            return (p != SIZE_MAX && t[p].type == TK::IDENT) ? t[p].value : "";
+        }
+    return "";
+}
+
+static std::string cppType(const std::string& v) {
+    auto it = TYPE_MAP.find(v);
+    return it != TYPE_MAP.end() ? it->second : v;
+}
+
+// Copy, move and assignment members for a class with a destructor.
+static std::string specialMembers(const std::string& N, const std::vector<Field>& fields,
+                                  bool userCopy) {
+    std::string s;
+    if (!userCopy)
+        s += N + "(const " + N + "&) = delete; " + N + "& operator=(const " + N + "&) = delete; ";
+    else
+        s += N + "& operator=(const " + N + "& __o) { if (this != &__o) { " + N +
+             " __t(__o); *this = static_cast<" + N + "&&>(__t); } return *this; } ";
+    s += N + "(" + N + "&& __o) noexcept";
+    const char* sep = " : ";
+    for (auto& f : fields) {
+        if (f.isArray) continue;
+        s += sep + f.name + "(static_cast<decltype(" + f.name + ")&&>(__o." + f.name + "))";
+        sep = ", ";
+    }
+    s += " {";
+    for (auto& f : fields) {
+        if (f.isArray)
+            s += " __builtin_memcpy(" + f.name + ", __o." + f.name + ", sizeof(" + f.name + "));";
+        else if (!f.isClassType)
+            s += " __o." + f.name + " = decltype(" + f.name + "){};";
+    }
+    s += " } ";
+    s += N + "& operator=(" + N + "&& __o) noexcept { if (this != &__o) {";
+    for (auto& f : fields) {
+        const std::string& n = f.name;
+        if (f.isArray)
+            s += " { unsigned char __t[sizeof(" + n + ")]; __builtin_memcpy(__t, " + n + ", sizeof(" + n +
+                 ")); __builtin_memcpy(" + n + ", __o." + n + ", sizeof(" + n + ")); __builtin_memcpy(__o." +
+                 n + ", __t, sizeof(" + n + ")); }";
+        else
+            s += " { auto __t = static_cast<decltype(" + n + ")&&>(" + n + "); " + n +
+                 " = static_cast<decltype(" + n + ")&&>(__o." + n + "); __o." + n +
+                 " = static_cast<decltype(" + n + ")&&>(__t); }";
+    }
+    s += " } return *this; }";
+    return s;
+}
+
+// Body has C++ access labels (`public:`): a hand-written C++ class, left alone.
+static bool hasAccessLabels(const std::vector<Token>& t, size_t b, size_t e) {
+    int depth = 0;
+    for (size_t k = b; k < e; k++) {
+        if (t[k].type == TK::LBRACE) depth++;
+        else if (t[k].type == TK::RBRACE) depth--;
+        else if (depth == 0 && t[k].type == TK::IDENT &&
+                 (t[k].value == "public" || t[k].value == "private" || t[k].value == "protected")) {
+            size_t n = nextReal(t, k + 1);
+            if (n < e && isOp(t[n], ":")) return true;
+        }
+    }
+    return false;
+}
+
+// Pass 1: class bodies.
+static std::vector<Token> lowerBodies(const std::vector<Token>& t, std::unordered_set<std::string>& local) {
+    std::vector<Token> o;
+    o.reserve(t.size() + 64);
+    Emitter em{o};
+    for (size_t i = 0; i < t.size();) {
+        Head h;
+        size_t close = 0;
+        if (!parseHead(t, i, h) || (close = matchClose(t, h.bodyOpen)) >= t.size() ||
+            hasAccessLabels(t, h.bodyOpen + 1, close)) {
+            o.push_back(t[i]); i++;
+            continue;
+        }
+        local.insert(h.name);
+        const std::string& N = h.name;
+        em.line = t[i].line;
+
+        // template<typename T, U64 N> header from `class Name<T, U64 N>`
+        std::string tplDecl, tplArgs;
+        if (h.tplOpen != SIZE_MAX) {
+            em.id("template"); em.op("<");
+            auto parts = splitTop(t, h.tplOpen + 1, h.tplClose);
+            for (size_t pi = 0; pi < parts.size(); pi++) {
+                auto r = realIn(t, parts[pi].first, parts[pi].second);
+                if (r.empty()) continue;
+                if (pi > 0) { em.op(","); em.sp(); tplDecl += ", "; tplArgs += ", "; }
+                if (r.size() == 1 && t[r[0]].type == TK::IDENT) {
+                    em.id("typename"); em.sp(); em.id(t[r[0]].value);
+                    tplDecl += "typename " + t[r[0]].value;
+                } else {
+                    for (size_t k = 0; k < r.size(); k++) {
+                        if (k > 0) em.sp();
+                        o.push_back(t[r[k]]);
+                        tplDecl += (k > 0 ? " " : "") + cppType(t[r[k]].value);
+                    }
+                }
+                tplArgs += t[r.back()].value;
+            }
+            em.op(">"); em.sp();
+        }
+        em.copy(t, i, h.nameIdx + 1);              // `class Name`
+        em.keepLines(t, h.nameIdx + 1, h.bodyOpen);
+        em.sp();
+        o.push_back(t[h.bodyOpen]);
+        em.id("public"); em.op(":");
+
+        auto members = splitMembers(t, h.bodyOpen + 1, close);
+
+        std::vector<Field> fields;
+        bool hasDtor = false, hasToString = false, userCopy = false;
+        int  ctorCount = 0;
+        std::vector<std::pair<size_t, size_t>> inits; // body ranges of init blocks
+        for (auto& m : members) {
+            if (m.kind == MK::Field) {
+                Field f;
+                if (parseField(t, m, f, local)) fields.push_back(f);
+            } else if (m.kind == MK::Dtor) hasDtor = true;
+            else if (m.kind == MK::Ctor) ctorCount++;
+            else if (m.kind == MK::Method && methodName(t, m) == "toString") hasToString = true;
+        }
+        auto findField = [&](const std::string& n) -> const Field* {
+            for (auto& f : fields) if (f.name == n) return &f;
+            return nullptr;
+        };
+
+        bool curPriv = false;
+        auto access = [&](bool priv) {
+            if (priv == curPriv) return;
+            em.id(priv ? "private" : "public"); em.op(":"); em.sp();
+            curPriv = priv;
+        };
+
+        size_t k = h.bodyOpen + 1;
+        for (auto& m : members) {
+            em.copy(t, k, m.b);                       // trivia between members
+            k = m.e;
+            em.line = t[m.f].line;
+            switch (m.kind) {
+            case MK::Field:
+            case MK::Method:
+                access(m.priv);
+                em.copy(t, m.f, m.e);
+                break;
+            case MK::Dtor:
+                access(m.priv);
+                em.op("~"); em.id(N);
+                em.copy(t, nextReal(t, m.f + 1), m.e);
+                break;
+            case MK::Init: {
+                size_t lb = nextReal(t, m.f + 1);
+                size_t rb = matchClose(t, lb);
+                inits.push_back({lb + 1, rb});
+                em.keepLines(t, m.b, m.e);
+                break;
+            }
+            case MK::Object: {
+                size_t lb = nextReal(t, m.f + 1);
+                size_t rb = matchClose(t, lb);
+                em.keepLines(t, m.b, lb + 1);
+                size_t kk = lb + 1;
+                for (auto& sm : splitMembers(t, lb + 1, rb)) {
+                    em.copy(t, kk, sm.b);
+                    kk = sm.e;
+                    em.line = t[sm.f].line;
+                    access(sm.priv);
+                    em.id("static"); em.sp();
+                    if (sm.kind == MK::Field) { em.id("inline"); em.sp(); }
+                    em.copy(t, sm.f, sm.e);
+                }
+                em.copy(t, kk, rb);
+                em.keepLines(t, rb, m.e);
+                break;
+            }
+            case MK::Ctor: {
+                access(m.priv);
+                size_t lp = nextReal(t, m.f + 1);
+                size_t rp = matchClose(t, lp);
+                em.id(N);
+                o.push_back(t[lp]);
+                std::vector<std::string> shorthand;
+                auto parts = splitTop(t, lp + 1, rp);
+                for (size_t pi = 0; pi < parts.size(); pi++) {
+                    if (pi > 0) em.op(",");
+                    auto r = realIn(t, parts[pi].first, parts[pi].second);
+                    const Field* f = nullptr;
+                    if (r.size() == 3 && isIdent(t[r[0]], "this") && t[r[1]].type == TK::DOT &&
+                        t[r[2]].type == TK::IDENT && (f = findField(t[r[2]].value))) {
+                        if (pi > 0) em.sp();
+                        for (auto& x : f->type) { Token c = x; c.line = em.line; o.push_back(c); }
+                        em.sp(); em.id(f->name);
+                        shorthand.push_back(f->name);
+                    } else {
+                        em.copy(t, parts[pi].first, parts[pi].second);
+                    }
+                    if (parts.size() == 1 && r.size() >= 2) {
+                        size_t ti = isIdent(t[r[0]], "const") ? 1 : 0;
+                        if (ti < r.size() && isIdent(t[r[ti]], N.c_str())) userCopy = true;
+                        for (size_t x : r) if (isOp(t[x], "*") || isOp(t[x], "&")) userCopy = false;
+                    }
+                }
+                o.push_back(t[rp]);
+                auto memInit = [&]() {
+                    for (size_t si = 0; si < shorthand.size(); si++) {
+                        em.sp(); em.op(si == 0 ? ":" : ",");
+                        em.sp(); em.id(shorthand[si]);
+                        em.tok(TK::LPAREN, "("); em.id(shorthand[si]); em.tok(TK::RPAREN, ")");
+                    }
+                };
+                // Body: first `{` after the parameter list; none → declaration only.
+                size_t body = SIZE_MAX;
+                for (size_t j = rp + 1; j < m.e; j++) {
+                    if (t[j].type == TK::LBRACE) { body = j; break; }
+                    if (t[j].type == TK::SEMICOLON) break;
+                }
+                if (body != SIZE_MAX) {
+                    memInit();
+                    em.copy(t, rp + 1, body + 1);
+                    em.initCall();
+                    em.copy(t, body + 1, m.e);
+                } else if (!shorthand.empty()) {
+                    memInit();
+                    em.sp(); em.tok(TK::LBRACE, "{"); em.sp(); em.initCall(); em.sp();
+                    em.tok(TK::RBRACE, "}");
+                    em.keepLines(t, rp + 1, m.e);
+                } else {
+                    em.copy(t, rp + 1, m.e);
+                }
+                break;
+            }
+            }
+        }
+        em.copy(t, k, close);
+        em.line = t[close].line;
+
+        // init blocks → private __uhc_init(), called first by every constructor
+        em.sp(); access(true);
+        em.id("void"); em.sp(); em.id("__uhc_init");
+        em.tok(TK::LPAREN, "("); em.tok(TK::RPAREN, ")"); em.sp(); em.tok(TK::LBRACE, "{");
+        for (auto& [b, e] : inits) em.copy(t, b, e);
+        em.tok(TK::RBRACE, "}"); em.sp();
+        access(false);
+        if (ctorCount == 0 && (!inits.empty() || hasDtor)) {
+            em.raw(N + "() { __uhc_init(); }"); em.sp();
+        }
+        if (hasDtor) { em.raw(specialMembers(N, fields, userCopy)); em.sp(); }
+        o.push_back(t[close]);
+
+        i = close + 1;
+        size_t n = nextReal(t, i);
+        if (n < t.size() && t[n].type == TK::SEMICOLON) { em.copy(t, i, n + 1); i = n + 1; }
+        else em.tok(TK::SEMICOLON, ";");
+
+        if (hasToString) {
+            em.sp();
+            if (h.tplOpen == SIZE_MAX)
+                em.raw("inline const char* uhc_tostring(const " + N + "& __v) { return const_cast<" +
+                       N + "&>(__v).toString(); }");
+            else
+                em.raw("template<" + tplDecl + "> inline const char* uhc_tostring(const " + N + "<" +
+                       tplArgs + ">& __v) { return const_cast<" + N + "<" + tplArgs +
+                       ">&>(__v).toString(); }");
+        }
+    }
+    return o;
+}
+
+// Pass 2: `this.x` → `this->x`; `Name.x` / `Name<T>.x` → `Name::x`;
+// out-of-line `Name.constructor(...) {` / `Name.destructor()` → `Name::Name(...) { __uhc_init();`
+// / `Name::~Name()`.
+static std::vector<Token> lowerRefs(const std::vector<Token>& t, const std::unordered_set<std::string>& local) {
+    std::vector<Token> o;
+    o.reserve(t.size() + 16);
+    Emitter em{o};
+    size_t initAfter = SIZE_MAX; // index of the `{` of an out-of-line constructor
+    for (size_t i = 0; i < t.size();) {
+        const Token& x = t[i];
+        em.line = x.line;
+        if (i == initAfter) { o.push_back(x); em.initCall(); i++; continue; }
+        if (isIdent(x, "this")) {
+            size_t n = nextReal(t, i + 1);
+            if (n < t.size() && t[n].type == TK::DOT) {
+                o.push_back(x); em.op("-"); em.op(">");
+                i = n + 1;
+                continue;
+            }
+        }
+        if (x.type == TK::IDENT && isClassName(x.value, local)) {
+            size_t p = prevReal(t, i);
+            bool member = p != SIZE_MAX && (t[p].type == TK::DOT || t[p].type == TK::SCOPE ||
+                                            isIdent(t[p], "class") ||
+                                            (isOp(t[p], ">") && p > 0 && isOp(t[p - 1], "-")));
+            size_t dot = SIZE_MAX;
+            if (!member) {
+                size_t n = nextReal(t, i + 1);
+                if (n < t.size() && t[n].type == TK::DOT) dot = n;
+                else if (n < t.size() && isOp(t[n], "<")) {
+                    size_t c = matchClose(t, n);
+                    size_t a = c < t.size() ? nextReal(t, c + 1) : t.size();
+                    if (a < t.size() && t[a].type == TK::DOT) dot = a;
+                }
+            }
+            size_t m = dot != SIZE_MAX ? nextReal(t, dot + 1) : t.size();
+            if (m < t.size() && t[m].type == TK::IDENT) {
+                em.copy(t, i, dot);
+                em.tok(TK::SCOPE, "::");
+                if (t[m].value == "constructor" || t[m].value == "destructor") {
+                    if (t[m].value == "destructor") em.op("~");
+                    else {
+                        size_t lp = nextReal(t, m + 1);
+                        size_t rp = (lp < t.size() && t[lp].type == TK::LPAREN) ? matchClose(t, lp) : t.size();
+                        for (size_t j = rp + 1; j < t.size(); j++) {
+                            if (t[j].type == TK::LBRACE) { initAfter = j; break; }
+                            if (t[j].type == TK::SEMICOLON) break;
+                        }
+                    }
+                    em.id(x.value);
+                    i = m + 1;
+                } else {
+                    i = dot + 1;
+                }
+                continue;
+            }
+        }
+        o.push_back(x);
+        i++;
+    }
+    return o;
+}
+
+// Pass 3: class-typed parameters `Name n` → `const Name& __uhc_p_n` + reference prelude.
+static std::vector<Token> lowerParams(const std::vector<Token>& t, const std::unordered_set<std::string>& local) {
+    std::vector<Token> o;
+    o.reserve(t.size() + 16);
+    Emitter em{o};
+    for (size_t i = 0; i < t.size();) {
+        if (t[i].type != TK::LPAREN) { o.push_back(t[i]); i++; continue; }
+        size_t p = prevReal(t, i);
+        size_t close = matchClose(t, i);
+        if (close >= t.size() ||
+            (p != SIZE_MAX && t[p].type == TK::IDENT &&
+             (CONTROL_FLOW_KW.count(t[p].value) || t[p].value == "catch"))) {
+            o.push_back(t[i]); i++; continue;
+        }
+        struct P { size_t b, e, typeB, typeE, name; bool isConst; };
+        std::vector<P> ps;
+        auto parts = splitTop(t, i + 1, close);
+        bool any = false;
+        for (auto& [b, e] : parts) {
+            auto r = realIn(t, b, e);
+            P pp{b, e, 0, 0, SIZE_MAX, false};
+            size_t ri = 0;
+            if (ri < r.size() && isIdent(t[r[ri]], "const")) { pp.isConst = true; ri++; }
+            if (ri < r.size() && t[r[ri]].type == TK::IDENT && isClassName(t[r[ri]].value, local)) {
+                pp.typeB = r[ri];
+                pp.typeE = r[ri] + 1;
+                ri++;
+                if (ri < r.size() && isOp(t[r[ri]], "<")) {
+                    size_t c = matchClose(t, r[ri]);
+                    if (c >= e) { ps.push_back(pp); continue; }
+                    pp.typeE = c + 1;
+                    while (ri < r.size() && r[ri] <= c) ri++;
+                }
+                if (ri < r.size() && t[r[ri]].type == TK::IDENT &&
+                    (ri + 1 == r.size() || isOp(t[r[ri + 1]], "="))) {
+                    pp.name = r[ri];
+                    any = true;
+                }
+            }
+            ps.push_back(pp);
+        }
+        if (!any) { o.push_back(t[i]); i++; continue; }
+
+        // Definition (body follows, maybe after qualifiers / a member-initializer list)?
+        size_t body = SIZE_MAX;
+        for (size_t j = nextReal(t, close + 1); j < t.size(); j = nextReal(t, j + 1)) {
+            if (t[j].type == TK::LBRACE) { body = j; break; }
+            if (t[j].type == TK::IDENT && (t[j].value == "const" || t[j].value == "noexcept" ||
+                                           t[j].value == "override" || t[j].value == "final")) continue;
+            if (isOp(t[j], ":")) {
+                int d = 0;
+                for (size_t q = j + 1; q < t.size(); q++) {
+                    if (t[q].type == TK::LPAREN) d++;
+                    else if (t[q].type == TK::RPAREN) d--;
+                    else if (t[q].type == TK::LBRACE && d == 0) { body = q; break; }
+                    else if (t[q].type == TK::SEMICOLON) break;
+                }
+            }
+            break;
+        }
+        bool def = body != SIZE_MAX;
+        std::unordered_set<std::string> renamed;
+
+        em.line = t[i].line;
+        o.push_back(t[i]);
+        for (size_t pi = 0; pi < ps.size(); pi++) {
+            const P& pp = ps[pi];
+            if (pi > 0) em.op(",");
+            if (pp.name == SIZE_MAX) { em.copy(t, pp.b, pp.e); continue; }
+            size_t lead = pp.b;
+            while (lead < pp.e && isTrivia(t[lead])) o.push_back(t[lead++]);
+            em.id("const"); em.sp();
+            em.copy(t, pp.typeB, pp.typeE);
+            em.op("&"); em.sp();
+            const std::string& n = t[pp.name].value;
+            em.id(def ? "__uhc_p_" + n : n);
+            if (def) renamed.insert(n);
+            em.copy(t, pp.name + 1, pp.e);
+        }
+        o.push_back(t[close]);
+        if (!def) { i = close + 1; continue; }
+
+        // Member-initializer list: arguments refer to the renamed parameters.
+        int d = 0;
+        for (size_t j = close + 1; j < body; j++) {
+            if (t[j].type == TK::LPAREN) d++;
+            else if (t[j].type == TK::RPAREN) d--;
+            if (d > 0 && t[j].type == TK::IDENT && renamed.count(t[j].value)) {
+                Token c = t[j]; c.value = "__uhc_p_" + c.value; o.push_back(c);
+            } else o.push_back(t[j]);
+        }
+        o.push_back(t[body]);
+        em.line = t[body].line;
+        for (const P& pp : ps) {
+            if (pp.name == SIZE_MAX) continue;
+            const std::string& n = t[pp.name].value;
+            em.sp(); em.raw("[[maybe_unused]]"); em.sp();
+            em.copy(t, pp.typeB, pp.typeE); em.op("&"); em.sp(); em.id(n);
+            em.sp(); em.op("="); em.sp(); em.id("const_cast"); em.op("<");
+            em.copy(t, pp.typeB, pp.typeE); em.op("&"); em.op(">");
+            em.tok(TK::LPAREN, "("); em.id("__uhc_p_" + n); em.tok(TK::RPAREN, ")");
+            em.tok(TK::SEMICOLON, ";");
+        }
+        i = body + 1;
+    }
+    return o;
+}
+
+} // namespace cls
+
+// Class names declared in a token stream (used to seed g_classes across files).
+static std::unordered_set<std::string> collectClassNames(const std::vector<Token>& tokens) {
+    std::unordered_set<std::string> out;
+    for (size_t i = 0; i < tokens.size(); i++) {
+        cls::Head h;
+        if (cls::parseHead(tokens, i, h)) out.insert(h.name);
+    }
+    return out;
+}
+
+static std::vector<Token> lowerClasses(const std::vector<Token>& tokens,
+                                       std::unordered_set<std::string>& local) {
+    auto a = cls::lowerBodies(tokens, local);
+    if (local.empty() && g_classes.empty()) return a;
+    auto b = cls::lowerRefs(a, local);
+    return cls::lowerParams(b, local);
 }
 
 // Set by -ffreestanding: generated code must not need libc or the C++ standard library
@@ -2004,6 +2714,19 @@ public:
                     }
                 }
 
+                // C++ access label (emitted by the class lowering): a new declaration
+                // starts after it, which is where a lambda template header goes.
+                if (v == "public" || v == "private" || v == "protected") {
+                    size_t j = nextNonWS(i + 1);
+                    if (j < tokens.size() && tokens[j].type == TK::OTHER && tokens[j].value == ":") {
+                        out << v << ":";
+                        i = j + 1;
+                        lastIdentAtDepth0.clear();
+                        markStmtStart(true);
+                        continue;
+                    }
+                }
+
                 if (v == "template") {
                     out << v; i++;
                     // Emit the <typename ...> block and record where the closing > is.
@@ -2328,8 +3051,19 @@ std::string transpile(const std::vector<Token>& tokens,
                       const std::unordered_set<std::string>& globalUserToStringNS,
                       const std::unordered_map<std::string, LambdaReg>& externalLambdas = {},
                       const std::string& sourceName = "") {
-    auto processed = injectImplicitSemicolons(tokens);
-    return Transpiler(processed, namespaces, fileNSInfo, globalUserToStringNS, externalLambdas,
+    std::unordered_set<std::string> localClasses;
+    auto processed = lowerClasses(injectImplicitSemicolons(tokens), localClasses);
+    // A class declared here shadows a same-named namespace from elsewhere (e.g. the stdlib's).
+    std::unordered_set<std::string> nsMinusClasses;
+    const std::unordered_set<std::string>* nsUsed = &namespaces;
+    for (auto& c : localClasses)
+        if (namespaces.count(c)) {
+            nsMinusClasses = namespaces;
+            for (auto& c2 : localClasses) nsMinusClasses.erase(c2);
+            nsUsed = &nsMinusClasses;
+            break;
+        }
+    return Transpiler(processed, *nsUsed, fileNSInfo, globalUserToStringNS, externalLambdas,
                       sourceName).run();
 }
 
@@ -2574,6 +3308,11 @@ int main(int argc, char* argv[]) {
                 auto tokens = Lexer(src).tokenize();
                 auto ns     = collectNamespaces(tokens);
                 globalNS.insert(ns.begin(), ns.end());
+                // Hand-written C/C++ headers keep their classes' by-value parameters.
+                if (ext == ".uhc" || ext == ".uhh" || ext == ".hh") {
+                    auto cn = collectClassNames(tokens);
+                    g_classes.insert(cn.begin(), cn.end());
+                }
                 auto info   = collectNSInfo(tokens);
                 // Only treat toString as user-defined when found in UHC source files
                 // (.uhh/.uhc). Compiled .hh headers may contain auto-generated toString
@@ -2590,6 +3329,7 @@ int main(int argc, char* argv[]) {
     scanDir(inRoot);
     for (auto& incDir : includeDirs)
         scanDir(incDir);
+    for (auto& c : g_classes) globalNS.erase(c); // classes shadow same-named namespaces
 
     // Pre-collect lambda declarations from all .uhh files so trailing-lambda
     // syntax works when the function is defined in an included header.

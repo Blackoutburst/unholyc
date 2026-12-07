@@ -50,6 +50,7 @@ run_test lambda_edge
 run_test rewrites
 run_test stdlib
 run_test brace_styles
+run_test classes
 
 # Transpile-only into the source directory, twice: the second run sees the first
 # run's .cc / .hh next to the sources and must neither crash nor copy them.

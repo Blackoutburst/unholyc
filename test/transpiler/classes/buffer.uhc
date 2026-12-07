@@ -1,0 +1,27 @@
+#include "containers.uhh"
+
+Buffer.constructor(U32 n) {
+    this.bytes = (U8*)calloc(n, 1)
+    this.size = n
+}
+
+Buffer.constructor(Buffer other) {
+    bytes = (U8*)malloc(other.size)
+    size = other.size
+    memcpy(bytes, other.bytes, size)
+}
+
+Buffer.destructor() {
+    if (bytes) Buffer.live--
+    free(bytes)
+}
+
+U0 Buffer.fill(U8 v) {
+    memset(bytes, v, size)
+}
+
+U32 Buffer.sum() {
+    U32 s = 0
+    for (U32 i = 0; i < size; i++) s += bytes[i]
+    return s
+}

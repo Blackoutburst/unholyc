@@ -538,6 +538,9 @@ struct Symbol {
     int         line = 0;  // 0-based
     int         col  = 0;  // 0-based, bytes
     bool        stdlib = false;
+    bool        method   = false; // function declared in a UHC `class` body: called as v.f()
+    bool        isStatic = false; // member of a class `object { }` block: called as Name.f()
+    bool        isClass  = false; // Struct symbol declared with UHC `class`
 };
 
 // Keywords that never name a function or a declared variable.
@@ -548,10 +551,12 @@ const std::unordered_set<std::string> NOT_A_NAME = {
     "using", "self", "lambda", "unused", "public", "private", "protected", "friend",
     "typename", "const", "static", "inline", "extern", "volatile", "constexpr", "mutable",
     "virtual", "explicit", "register", "auto", "unsigned", "signed", "deprecated",
+    "constructor", "destructor", "this",
 };
 
 const std::vector<std::string> UHC_KEYWORDS = {
     "namespace", "self", "lambda", "unused", "struct", "enum", "union", "template",
+    "class", "constructor", "destructor", "init", "object", "private", "this",
     "typename", "return", "if", "else", "for", "while", "do", "switch", "case",
     "default", "break", "continue", "const", "static", "inline", "extern", "sizeof",
     "auto", "true", "false", "nullptr", "deprecated",
@@ -613,8 +618,9 @@ public:
 
 private:
     struct Frame {
-        enum Kind { Global, Namespace, Self, Struct, Enum, Body, Other } kind;
+        enum Kind { Global, Namespace, Self, Struct, Class, Enum, Body, Other } kind;
         std::string owner;
+        bool        statics = false; // Class frame of an `object { }` block
     };
 
     const std::string&  src;
@@ -716,6 +722,10 @@ private:
         s.line      = R(nameR).line - 1;
         s.col       = cols[real[nameR]];
         s.stdlib    = isStdlib;
+        if (frames.back().kind == Frame::Class) {
+            s.method   = kind == SymKind::Function && !frames.back().statics;
+            s.isStatic = frames.back().statics;
+        }
         out.push_back(std::move(s));
     }
 
@@ -732,7 +742,8 @@ private:
     // First position of the declaration in `group`, past any `template<...>`.
     size_t declStart() const {
         size_t g = 0;
-        if (!group.empty() && R(group[0]).value == "template") {
+        if (!group.empty() && R(group[0]).value == "private") g = 1;
+        if (g < group.size() && R(group[g]).value == "template") {
             int depth = 0;
             for (; g < group.size(); g++) {
                 const std::string& v = R(group[g]).value;
@@ -812,6 +823,7 @@ private:
 
     // A completed statement inside `self { }` / `struct { }`: field(s) or a method.
     void flushFieldGroup(const std::string& owner) {
+        if (!group.empty() && R(group[0]).value == "private") group.erase(group.begin());
         if (!group.empty() && R(group[0]).type == TK::IDENT &&
             !NOT_A_NAME.count(R(group[0]).value)) {
             size_t nameG = group.size();
@@ -844,7 +856,8 @@ private:
         Frame& f = frames.back();
         switch (f.kind) {
             case Frame::Global: case Frame::Namespace: flushScopeGroup(); break;
-            case Frame::Self: case Frame::Struct:      flushFieldGroup(f.owner); break;
+            case Frame::Self: case Frame::Struct:
+            case Frame::Class:                         flushFieldGroup(f.owner); break;
             case Frame::Enum:                          flushEnumGroup(f.owner); break;
             default: group.clear(); break;
         }
@@ -862,8 +875,21 @@ private:
             return G.size();
         };
 
+        bool inClass = parent == Frame::Class;
         if (pendingBody) {
             next.kind = Frame::Body;
+        } else if (inClass && G.size() == 1 && R(G[0]).value == "init") {
+            next.kind = Frame::Body;                      // init { ... }
+        } else if (inClass && G.size() == 1 && R(G[0]).value == "object") {
+            next = { Frame::Class, frames.back().owner, true }; // object { static members }
+        } else if (!cpp && G.size() >= 2 && R(G[0]).value == "class" &&
+                   R(G[1]).type == TK::IDENT) {
+            // UHC class: `class Name {` / `class Name<T> {`
+            std::string name = R(G[1]).value;
+            std::string sig  = "class " + text(G[1], G.back());
+            add(SymKind::Struct, G[1], ns, sig, "", G[0]);
+            out.back().isClass = true;
+            next = { Frame::Class, join(ns, name) };
         } else if (size_t p = find("namespace"); p < G.size()) {
             std::string name;
             size_t nameR = 0;
@@ -905,8 +931,8 @@ private:
             }
         } else if (!G.empty() && (R(G.back()).type == TK::RPAREN || R(G.back()).value == "const")) {
             next.kind = Frame::Body;
-        } else if (parent == Frame::Self || parent == Frame::Struct) {
-            next = { parent, frames.back().owner };
+        } else if (parent == Frame::Self || parent == Frame::Struct || parent == Frame::Class) {
+            next = { parent, frames.back().owner, frames.back().statics };
         }
 
         pendingBody = false;
@@ -949,7 +975,7 @@ private:
 
             if (kind == Frame::Global || kind == Frame::Namespace) {
                 if (tryFunction(r, ownerPath())) continue;
-            } else if (kind == Frame::Self || kind == Frame::Struct) {
+            } else if (kind == Frame::Self || kind == Frame::Struct || kind == Frame::Class) {
                 if (tryFunction(r, frames.back().owner)) continue;
             }
             if (pendingBody && t.type != TK::LBRACE) pendingBody = false;
@@ -1102,12 +1128,53 @@ struct Server {
         return best;
     }
 
-    // Owner path that the qualifier `a.b.c` refers to (namespace or a variable's type).
+    // Owner path of a UHC class named `name`, or "".
+    std::string resolveClass(const std::string& name) const {
+        std::string hit;
+        forEachSymbol([&](const Symbol& s) {
+            if (s.kind == SymKind::Struct && s.isClass && s.name == name && hit.empty())
+                hit = s.owner.empty() ? s.name : s.owner + "." + s.name;
+        });
+        return hit;
+    }
+
+    // Class whose body (or out-of-line `Name.method(...) {` body) encloses `cursor`.
+    std::string enclosingClass(const std::string& text, size_t cursor) const {
+        std::string before = text.substr(0, std::min(cursor, text.size()));
+        static const std::regex heads(R"(\bclass\s+(\w+)[^;{]*\{|\b(\w+)\.\w+\s*\([^;{)]*\)\s*\{)");
+        std::string best;
+        for (auto it = std::sregex_iterator(before.begin(), before.end(), heads);
+             it != std::sregex_iterator(); ++it) {
+            std::string name = (*it)[1].matched ? (*it)[1].str() : (*it)[2].str();
+            if (resolveClass(name).empty()) continue;
+            int depth = 0;
+            for (size_t k = it->position(0) + it->length(0) - 1; k < before.size(); k++) {
+                if (before[k] == '{') depth++;
+                else if (before[k] == '}') depth--;
+            }
+            if (depth > 0) best = name;
+        }
+        return best.empty() ? "" : resolveClass(best);
+    }
+
+    // Owner path that the qualifier `a.b.c` refers to: a namespace (isNs), a class
+    // name (isStatic: its `object` members), or a value's type.
     std::string resolveQualifier(const std::string& qual, const std::string& text, size_t cursor,
-                                 bool& isNs) const {
+                                 bool& isNs, bool& isStatic) const {
         isNs = false;
+        isStatic = false;
         std::string ns = resolveNamespace(qual);
         if (!ns.empty()) { isNs = true; return ns; }
+        // `Name.` / `Name<T>.` on a class: static members
+        {
+            std::string q = qual;
+            if (size_t lt = q.find('<'); lt != std::string::npos && q.back() == '>') q = q.substr(0, lt);
+            std::string vt = q.find('.') == std::string::npos ? findVarType(text, cursor, q) : "?";
+            if (vt.empty() || vt == "class") {
+                std::string c = resolveClass(q);
+                if (!c.empty()) { isStatic = true; return c; }
+            }
+        }
 
         std::vector<std::string> parts;
         std::stringstream ss(qual);
@@ -1133,6 +1200,9 @@ struct Server {
             });
             owner = resolveTypeOwner(type);
             i++;
+        } else if (parts[0] == "this") {
+            owner = enclosingClass(text, cursor);
+            i = 1;
         } else {
             owner = resolveTypeOwner(findVarType(text, cursor, parts[0]));
             i = 1;
@@ -1259,17 +1329,20 @@ struct Server {
         if (dot != std::string::npos) {
             std::string qual = expr.substr(0, dot);
             if (qual.empty()) return items;
-            bool isNs = false;
-            std::string owner = resolveQualifier(qual, text, lineOffset + s, isNs);
+            bool isNs = false, isStatic = false;
+            std::string owner = resolveQualifier(qual, text, lineOffset + s, isNs, isStatic);
             if (owner.empty()) return items;
             forEachSymbol([&](const Symbol& sym) {
                 if (sym.owner != owner) return;
                 if (isNs) {
                     // Namespace: its functions, variables, nested namespaces, types, enumerators
                     if (sym.kind != SymKind::Field) offer(sym);
+                } else if (isStatic) {
+                    // Class name: its `object { }` members
+                    if (sym.isStatic) offer(sym);
                 } else {
-                    // Value: fields only
-                    if (sym.kind == SymKind::Field) offer(sym);
+                    // Value: fields, plus methods of a class
+                    if ((sym.kind == SymKind::Field && !sym.isStatic) || sym.method) offer(sym);
                 }
             });
         } else {
@@ -1334,8 +1407,8 @@ struct Server {
         while (!qual.empty() && (qual.back() == '.' || qual.back() == ':')) qual.pop_back();
 
         if (!qual.empty()) {
-            bool isNs = false;
-            std::string owner = resolveQualifier(qual, text, lineOffset + q, isNs);
+            bool isNs = false, isStatic = false;
+            std::string owner = resolveQualifier(qual, text, lineOffset + q, isNs, isStatic);
             if (!owner.empty())
                 forEachSymbol([&](const Symbol& s) {
                     if (s.owner == owner && s.name == word) res.push_back(s);

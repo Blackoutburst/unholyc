@@ -86,6 +86,26 @@ I32 main() {
 }
 """
 
+SHAPES_UHC = """\
+class Vec2 {
+    F32 x
+    private F32 secret
+    constructor(this.x, this.secret)
+    /// Length squared
+    F32 len2() { return this.x * this.x }
+    init { F32 local = 0 }
+    object {
+        I32 made = 0
+        Vec2 zero() { return Vec2(0, 0) }
+    }
+}
+
+U0 use() {
+    Vec2 v = Vec2.zero()
+    F32 a = v.len2()
+}
+"""
+
 # Line 5 (0-based 4) uses an undeclared identifier.
 MAIN_BAD = MAIN_OK.replace("Counter.increment(c)", "Counter.increment(missingVar)")
 
@@ -187,7 +207,8 @@ def main():
     tmp = tempfile.mkdtemp(prefix="uhc-lsp-test-")
     try:
         paths = {}
-        for name, text in (("util.uhh", UTIL_UHH), ("util.uhc", UTIL_UHC), ("main.uhc", MAIN_BAD)):
+        for name, text in (("util.uhh", UTIL_UHH), ("util.uhc", UTIL_UHC), ("main.uhc", MAIN_BAD),
+                           ("shapes.uhc", SHAPES_UHC)):
             paths[name] = os.path.join(tmp, name)
             with open(paths[name], "w") as f:
                 f.write(text)
@@ -212,9 +233,9 @@ def main():
         check(any(d["range"]["start"]["line"] == 5 and "missingVar" in d["message"] for d in errs),
               "diagnostic: undeclared identifier reported on main.uhc line 6", diags)
 
-        def complete(text, line, needle):
+        def complete(text, line, needle, doc_uri=None):
             res = c.request("textDocument/completion", {
-                "textDocument": {"uri": main_uri}, "position": pos(text, line, needle)})
+                "textDocument": {"uri": doc_uri or main_uri}, "position": pos(text, line, needle)})
             items = res.get("result") or []
             if isinstance(items, dict):
                 items = items.get("items", [])
@@ -247,6 +268,23 @@ def main():
         items = complete(MAIN_BAD, 4, "Coun")
         check({"Counter", "Config", "Log", "I32", "Point", "CIRCLE"} <= set(items),
               "completion: bare word -> namespaces, types, structs, enumerators", sorted(items)[:30])
+
+        # ---- classes ---------------------------------------------------------
+        shapes_uri = uri(paths["shapes.uhc"])
+        c.notify("textDocument/didOpen", {"textDocument": {
+            "uri": shapes_uri, "languageId": "unholyc", "version": 1, "text": SHAPES_UHC}})
+        items = complete(SHAPES_UHC, 15, "v.", shapes_uri)
+        check({"x", "secret", "len2"} <= set(items), "completion: v. -> class fields + methods", list(items))
+        check(not {"zero", "made", "local", "constructor"} & set(items),
+              "completion: v. -> no statics / init locals / keywords", list(items))
+        items = complete(SHAPES_UHC, 14, "Vec2.", shapes_uri)
+        check({"zero", "made"} <= set(items) and "len2" not in items and "x" not in items,
+              "completion: Vec2. -> object (static) members only", list(items))
+        items = complete(SHAPES_UHC, 5, "this.", shapes_uri)
+        check({"x", "len2"} <= set(items), "completion: this. -> enclosing class members", list(items))
+        if "len2" in items:
+            check("Length squared" in items["len2"].get("documentation", {}).get("value", ""),
+                  "completion: /// doc on class method", items["len2"])
 
         # ---- hover -----------------------------------------------------------
         h = c.request("textDocument/hover", {"textDocument": {"uri": main_uri},

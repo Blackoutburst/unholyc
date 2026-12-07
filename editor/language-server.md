@@ -137,6 +137,13 @@ completion on a variable needs its type:
 2. **Exact**: needs a real parser with scopes. Out of scope while the transpiler is
    token-based.
 
+UHC `class` bodies are indexed in their own frame (`Frame::Class`): fields and
+methods are owned by the class, `private` is skipped, `init { }` is a body, and
+`object { }` members are tagged `isStatic`. So `v.` (a class value) offers fields +
+methods, `Name.` / `Name<T>.` offers only the `object` members, and `this.` resolves
+to the class whose body (or out-of-line `Name.method(...) {` body) encloses the
+cursor (`enclosingClass`, brace counting over the text before the cursor).
+
 ## Suggested milestones
 
 1. `--symbols` for project + stdlib `.uhh` sources; Lite XL plugin wired to `autocomplete`.

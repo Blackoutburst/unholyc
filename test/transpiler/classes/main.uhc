@@ -1,0 +1,151 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include "containers.uhh"
+
+// Test: UHC classes - constructor / destructor / init / object / private / this,
+// constructor(this.x) shorthand, single-param operators, toString + %T, class params
+// passed by reference (temporaries allowed), copy/move rules, trailing lambdas on
+// methods, out-of-line definitions (buffer.uhc).
+
+I32 failures = 0
+
+U0 check(U8 ok, const I8* what) {
+    if (!ok) {
+        printf("FAIL: %s\n", what)
+        failures++
+    }
+}
+
+class Vec2 {
+    F32 x
+    F32 y
+
+    constructor(this.x, this.y)
+
+    Vec2 operator+(Vec2 o) { return Vec2(x + o.x, y + o.y) }
+    U8 operator==(Vec2 o) { return x == o.x && y == o.y }
+
+    const I8* toString() {
+        return "(%.1f, %.1f)", this.x, this.y
+    }
+}
+
+// Plain data class: no constructor, no destructor -> still an aggregate
+class Rgb {
+    U8 r
+    U8 g
+    U8 b
+}
+
+// RAII guard: destructor runs at every scope exit
+I32 order[8]
+I32 orderLen = 0
+
+class Guard {
+    I32 id
+
+    constructor(this.id) { order[orderLen++] = id }
+    destructor() { order[orderLen++] = -id }
+}
+
+I32 earlyReturn(U8 early) {
+    Guard g = Guard(7)
+    if (early) return 1
+    return 2
+}
+
+// Class params are references: the caller's object is modified ...
+U0 push3(List<I32> l) {
+    l.add(1)
+    l.add(2)
+    l.add(3)
+}
+
+// ... and temporaries are accepted
+U64 lengthOf(List<I32> l) {
+    return l.len
+}
+
+List<I32> makeList(I32 n) {
+    List<I32> l
+    for (I32 i = 0; i < n; i++) l.add(i)
+    return l                              // moved out (destructor class, no copy)
+}
+
+F32 dot(Vec2 a, Vec2 b) {
+    return a.x * b.x + a.y * b.y
+}
+
+I32 main() {
+    // --- shorthand constructor, operators, toString ---
+    Vec2 a = Vec2(1, 2)
+    Vec2 b = Vec2(3, 4)
+    Vec2 c = a + b
+    check(c.x == 4 && c.y == 6, "operator+")
+    check(c == Vec2(4, 6), "operator== with temporary")
+    check(dot(a, Vec2(1, 1)) == 3, "class param from temporary")
+    printf("vec: %T\n", c)
+
+    Rgb col = {255, 128, 0}
+    check(col.g == 128, "aggregate init of plain class");   // `;`: a `{` block follows
+
+    // --- RAII ---
+    {
+        Guard g1 = Guard(1)
+        Guard g2 = Guard(2)
+    }
+    check(orderLen == 4 && order[0] == 1 && order[1] == 2 && order[2] == -2 && order[3] == -1,
+          "destructors run in reverse order")
+    orderLen = 0
+    earlyReturn(1)
+    earlyReturn(0)
+    check(orderLen == 4 && order[1] == -7 && order[3] == -7, "destructor on every return path");   // `;`: a `{` block follows
+
+    // --- template class, init, object, private, lambda ---
+    {
+        List<I32> l
+        check(List<I32>.created == 1, "init runs once per construction")
+        push3(l)
+        check(l.len == 3, "class param passed by reference")
+        l.add(4)
+        l.add(5)                           // forces grow() past initial cap 4
+        check(l[4] == 5 && l.len == 5, "operator[] and private grow")
+
+        I32 total = 0
+        l.each() { (v) ->
+            total += v
+        }
+        check(total == 15, "trailing lambda on method with ()")
+
+        I32 count = 0
+        l.each() { (v) -> count++ }
+        check(count == 5, "single-line trailing lambda on method")
+
+        printf("list: %T\n", l)
+
+        check(lengthOf(makeList(6)) == 6, "temporary class argument")
+        List<I32> m = makeList(3)
+        check(m.len == 3 && m[2] == 2, "returned list keeps its data")
+
+        List<I32> p = List<I32>.of(10, 20)
+        check(p.len == 2 && p.contains(20), "static object function")
+    }
+    check(List<I32>.created == List<I32>.freed, "no leak / no double free across moves");   // `;`: a `{` block follows
+
+    // --- out-of-line non-template class with copy constructor ---
+    {
+        Buffer x = Buffer(4)
+        x.fill(2)
+        Buffer y = x                       // deep copy via constructor(Buffer other)
+        y.fill(1)
+        check(x.sum() == 8 && y.sum() == 4, "copy constructor is a deep copy")
+        check(Buffer.live == 2, "init runs in out-of-line constructors")
+        x = y                              // generated copy assignment
+        check(x.sum() == 4 && x.bytes != y.bytes, "copy assignment is a deep copy")
+    }
+    check(Buffer.live == 0, "buffers freed")
+
+    if (failures) return 1
+    printf("classes: all tests passed\n")
+    return 0
+}

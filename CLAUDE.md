@@ -77,6 +77,33 @@ namespace Mutex {
 - `Mutex` is both the namespace and the struct type
 - Namespace-self-structs are **references by default** when passed as function parameters — no need to write `&`
 
+### `class` Keyword
+
+Kotlin-flavored classes for types that own resources. Lowered at token level (`cls::` in `transpiler.cpp`, after semicolon injection, before the emitter) into a plain C++ class. Covered by `test/transpiler/classes`.
+
+```
+class List<T> {                       // template<typename T> class List
+    private T* data = nullptr          // public by default, `private` per member
+    U64 len = 0
+    init { List.created++ }            // runs first in every constructor
+    constructor() { grow(4) }
+    constructor(this.len)              // Dart-style: takes the field's type, assigns it
+    destructor() { free(data) }        // ~List(); must accept an all-zero object
+    U0 add(T v) { this.data[len++] = v }   // `this.x` -> this->x (no `self` in classes)
+    T& operator[](U64 i) { return data[i] }  // single-parameter operators
+    const I8* toString() { return "List(%llu)", len }   // %T hook
+    object { I32 created = 0 }         // static members: List.created / List<I32>.created
+}
+```
+
+- `Name.member` / `Name<T>.member` → `Name::member`. A class name shadows a same-named namespace (e.g. the stdlib's `List`).
+- Class-typed parameters anywhere (`U0 f(List<I32> l)`) become `const List<I32>& __uhc_p_l` plus `List<I32>& l = const_cast<...>(__uhc_p_l)` at the top of the body: passed by reference, mutable, and temporaries/literals still bind.
+- Copy/move: no destructor → C++ defaults. With a destructor: copying is deleted unless there is a copy constructor `constructor(Name other)` (then copy assignment is generated); a move constructor/assignment is always generated (moves each field and zeroes the source).
+- A default constructor is generated only when there is no `constructor` and there is an `init` or a `destructor`; a plain-data class stays an aggregate (`Rgb c = {1, 2, 3}`).
+- Out-of-line (non-template classes): declare in `.uhh`, define in `.uhc` as `Name.constructor(...) { }`, `Name.destructor() { }`, `U0 Name.method(...) { }`. `this.x` shorthand only works on in-class constructors. Template classes keep every body in the `.uhh`.
+- Trailing lambdas work on methods: `l.each() { (v) -> ... }`.
+- Not supported: inheritance, nested classes, constructor delegation.
+
 ### `lambda` Keyword
 
 Kotlin-style trailing lambdas. Two supported forms:

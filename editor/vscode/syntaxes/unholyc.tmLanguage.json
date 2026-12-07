@@ -108,7 +108,11 @@
         },
         {
           "name": "keyword.other.unholyc",
-          "match": "\\b(struct|union|enum|class|typedef|namespace|lambda|self|template|typename|using|sizeof|alignof|decltype|new|delete|operator)\\b"
+          "match": "\\b(struct|union|enum|class|typedef|namespace|lambda|self|template|typename|using|sizeof|alignof|decltype|new|delete|operator|constructor|destructor|this)\\b"
+        },
+        {
+          "name": "keyword.other.unholyc",
+          "match": "\\b(init|object)\\b(?=\\s*\\{)"
         },
         {
           "name": "storage.type.built-in.unholyc",
