@@ -1,0 +1,319 @@
+// Fixed-size vectors of any numeric T. Arithmetic operators return new vectors;
+// add / sub / mul / div / scale / normalize change this one and return it.
+
+/// 2-component vector (Vector2f = F32, Vector2i = I32). Operators return new vectors;
+/// add / sub / mul / div / scale / normalize change this one and return it.
+template<typename T>
+class Vector2 {
+    T x = 0
+    T y = 0
+
+    tostring "[%g, %g]", (F64)x, (F64)y
+
+    /// Every component s
+    constructor(T s) {
+        this.x = s
+        this.y = s
+    }
+
+    constructor(T x, T y) {
+        this.x = x
+        this.y = y
+    }
+
+    Vector2& set(T x, T y) {
+        this.x = x
+        this.y = y
+        return *this
+    }
+
+    Vector2& add(Vector2 v) {
+        this.x += v.x
+        this.y += v.y
+        return *this
+    }
+
+    Vector2& sub(Vector2 v) {
+        this.x -= v.x
+        this.y -= v.y
+        return *this
+    }
+
+    Vector2& mul(Vector2 v) {
+        this.x *= v.x
+        this.y *= v.y
+        return *this
+    }
+
+    Vector2& div(Vector2 v) {
+        this.x /= v.x
+        this.y /= v.y
+        return *this
+    }
+
+    Vector2& scale(T s) {
+        this.x *= s
+        this.y *= s
+        return *this
+    }
+
+    Vector2& invert() {
+        this.x = -this.x
+        this.y = -this.y
+        return *this
+    }
+
+    Vector2& normalize() {
+        F32 len = length()
+        if (len != 0.0f) {
+            this.x = (T)(this.x / len)
+            this.y = (T)(this.y / len)
+        }
+        return *this
+    }
+
+    T dot(Vector2 v) { return this.x * v.x + this.y * v.y }
+    F32 length() { return sqrtf((F32)dot(*this)) }
+    U8 equals(Vector2 v) { return this.x == v.x && this.y == v.y }
+    Vector2 operator+(Vector2 v) { return Vector2(this.x + v.x, this.y + v.y) }
+    Vector2 operator-(Vector2 v) { return Vector2(this.x - v.x, this.y - v.y) }
+    Vector2 operator*(Vector2 v) { return Vector2(this.x * v.x, this.y * v.y) }
+    Vector2 operator/(Vector2 v) { return Vector2(this.x / v.x, this.y / v.y) }
+    Vector2 operator*(T s) { return Vector2(this.x * s, this.y * s) }
+    Vector2 operator/(T s) { return Vector2(this.x / s, this.y / s) }
+    Vector2 operator-() { return Vector2(-this.x, -this.y) }
+
+    Vector2& operator+=(Vector2 v) { return add(v) }
+    Vector2& operator-=(Vector2 v) { return sub(v) }
+    Vector2& operator*=(Vector2 v) { return mul(v) }
+    Vector2& operator/=(Vector2 v) { return div(v) }
+
+    U8 operator==(Vector2 v) { return equals(v) }
+    U8 operator!=(Vector2 v) { return !equals(v) }
+}
+
+/// 3-component vector (Vector3f = F32, Vector3i = I32), with cross product
+template<typename T>
+class Vector3 {
+    T x = 0
+    T y = 0
+    T z = 0
+
+    tostring "[%g, %g, %g]", (F64)x, (F64)y, (F64)z
+
+    /// Every component s
+    constructor(T s) {
+        this.x = s
+        this.y = s
+        this.z = s
+    }
+
+    constructor(T x, T y, T z) {
+        this.x = x
+        this.y = y
+        this.z = z
+    }
+
+    Vector3& set(T x, T y, T z) {
+        this.x = x
+        this.y = y
+        this.z = z
+        return *this
+    }
+
+    Vector3& add(Vector3 v) {
+        this.x += v.x
+        this.y += v.y
+        this.z += v.z
+        return *this
+    }
+
+    Vector3& sub(Vector3 v) {
+        this.x -= v.x
+        this.y -= v.y
+        this.z -= v.z
+        return *this
+    }
+
+    Vector3& mul(Vector3 v) {
+        this.x *= v.x
+        this.y *= v.y
+        this.z *= v.z
+        return *this
+    }
+
+    Vector3& div(Vector3 v) {
+        this.x /= v.x
+        this.y /= v.y
+        this.z /= v.z
+        return *this
+    }
+
+    Vector3& scale(T s) {
+        this.x *= s
+        this.y *= s
+        this.z *= s
+        return *this
+    }
+
+    Vector3& invert() {
+        this.x = -this.x
+        this.y = -this.y
+        this.z = -this.z
+        return *this
+    }
+
+    Vector3& normalize() {
+        F32 len = length()
+        if (len != 0.0f) {
+            this.x = (T)(this.x / len)
+            this.y = (T)(this.y / len)
+            this.z = (T)(this.z / len)
+        }
+        return *this
+    }
+
+    T dot(Vector3 v) { return this.x * v.x + this.y * v.y + this.z * v.z }
+    F32 length() { return sqrtf((F32)dot(*this)) }
+    U8 equals(Vector3 v) { return this.x == v.x && this.y == v.y && this.z == v.z }
+
+    /// Cross product
+    Vector3 cross(Vector3 v) {
+        return Vector3(this.y * v.z - this.z * v.y, this.z * v.x - this.x * v.z, this.x * v.y - this.y * v.x)
+    }
+    Vector3 operator+(Vector3 v) { return Vector3(this.x + v.x, this.y + v.y, this.z + v.z) }
+    Vector3 operator-(Vector3 v) { return Vector3(this.x - v.x, this.y - v.y, this.z - v.z) }
+    Vector3 operator*(Vector3 v) { return Vector3(this.x * v.x, this.y * v.y, this.z * v.z) }
+    Vector3 operator/(Vector3 v) { return Vector3(this.x / v.x, this.y / v.y, this.z / v.z) }
+    Vector3 operator*(T s) { return Vector3(this.x * s, this.y * s, this.z * s) }
+    Vector3 operator/(T s) { return Vector3(this.x / s, this.y / s, this.z / s) }
+    Vector3 operator-() { return Vector3(-this.x, -this.y, -this.z) }
+
+    Vector3& operator+=(Vector3 v) { return add(v) }
+    Vector3& operator-=(Vector3 v) { return sub(v) }
+    Vector3& operator*=(Vector3 v) { return mul(v) }
+    Vector3& operator/=(Vector3 v) { return div(v) }
+
+    U8 operator==(Vector3 v) { return equals(v) }
+    U8 operator!=(Vector3 v) { return !equals(v) }
+}
+
+/// 4-component vector (Vector4f = F32, Vector4i = I32). Supports swizzles: v.wzyx, v.xxyy,
+/// v.rgba (always 4 components, missing ones 0)
+template<typename T>
+class Vector4 {
+    T x = 0
+    T y = 0
+    T z = 0
+    T w = 0
+
+    tostring "[%g, %g, %g, %g]", (F64)x, (F64)y, (F64)z, (F64)w
+
+    /// Every component s
+    constructor(T s) {
+        this.x = s
+        this.y = s
+        this.z = s
+        this.w = s
+    }
+
+    constructor(T x, T y, T z, T w) {
+        this.x = x
+        this.y = y
+        this.z = z
+        this.w = w
+    }
+
+    Vector4& set(T x, T y, T z, T w) {
+        this.x = x
+        this.y = y
+        this.z = z
+        this.w = w
+        return *this
+    }
+
+    Vector4& add(Vector4 v) {
+        this.x += v.x
+        this.y += v.y
+        this.z += v.z
+        this.w += v.w
+        return *this
+    }
+
+    Vector4& sub(Vector4 v) {
+        this.x -= v.x
+        this.y -= v.y
+        this.z -= v.z
+        this.w -= v.w
+        return *this
+    }
+
+    Vector4& mul(Vector4 v) {
+        this.x *= v.x
+        this.y *= v.y
+        this.z *= v.z
+        this.w *= v.w
+        return *this
+    }
+
+    Vector4& div(Vector4 v) {
+        this.x /= v.x
+        this.y /= v.y
+        this.z /= v.z
+        this.w /= v.w
+        return *this
+    }
+
+    Vector4& scale(T s) {
+        this.x *= s
+        this.y *= s
+        this.z *= s
+        this.w *= s
+        return *this
+    }
+
+    Vector4& invert() {
+        this.x = -this.x
+        this.y = -this.y
+        this.z = -this.z
+        this.w = -this.w
+        return *this
+    }
+
+    Vector4& normalize() {
+        F32 len = length()
+        if (len != 0.0f) {
+            this.x = (T)(this.x / len)
+            this.y = (T)(this.y / len)
+            this.z = (T)(this.z / len)
+            this.w = (T)(this.w / len)
+        }
+        return *this
+    }
+
+    T dot(Vector4 v) { return this.x * v.x + this.y * v.y + this.z * v.z + this.w * v.w }
+    F32 length() { return sqrtf((F32)dot(*this)) }
+    U8 equals(Vector4 v) { return this.x == v.x && this.y == v.y && this.z == v.z && this.w == v.w }
+    Vector4 operator+(Vector4 v) { return Vector4(this.x + v.x, this.y + v.y, this.z + v.z, this.w + v.w) }
+    Vector4 operator-(Vector4 v) { return Vector4(this.x - v.x, this.y - v.y, this.z - v.z, this.w - v.w) }
+    Vector4 operator*(Vector4 v) { return Vector4(this.x * v.x, this.y * v.y, this.z * v.z, this.w * v.w) }
+    Vector4 operator/(Vector4 v) { return Vector4(this.x / v.x, this.y / v.y, this.z / v.z, this.w / v.w) }
+    Vector4 operator*(T s) { return Vector4(this.x * s, this.y * s, this.z * s, this.w * s) }
+    Vector4 operator/(T s) { return Vector4(this.x / s, this.y / s, this.z / s, this.w / s) }
+    Vector4 operator-() { return Vector4(-this.x, -this.y, -this.z, -this.w) }
+
+    Vector4& operator+=(Vector4 v) { return add(v) }
+    Vector4& operator-=(Vector4 v) { return sub(v) }
+    Vector4& operator*=(Vector4 v) { return mul(v) }
+    Vector4& operator/=(Vector4 v) { return div(v) }
+
+    U8 operator==(Vector4 v) { return equals(v) }
+    U8 operator!=(Vector4 v) { return !equals(v) }
+}
+
+typedef Vector2<F32> Vector2f
+typedef Vector3<F32> Vector3f
+typedef Vector4<F32> Vector4f
+typedef Vector2<I32> Vector2i
+typedef Vector3<I32> Vector3i
+typedef Vector4<I32> Vector4i

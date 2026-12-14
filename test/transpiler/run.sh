@@ -47,12 +47,16 @@ run_test templates
 run_test self_vs_it
 run_test semicolons_edge
 run_test lambda_edge
+run_test lambda_nested
 run_test rewrites
 run_test stdlib
 run_test brace_styles
 run_test classes
 run_test class_string
+run_test class_ifdef
+run_test inherit
 run_test headerless
+run_test mixed
 
 # Transpile-only into the source directory, twice: the second run sees the first
 # run's .cc / .hh next to the sources and must neither crash nor copy them.

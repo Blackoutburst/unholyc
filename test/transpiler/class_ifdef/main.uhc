@@ -1,0 +1,44 @@
+// Test: #if / #ifdef between class members (platform handles): the members stay
+// conditional, the generated move constructor / assignment follow the same conditions,
+// and access labels hold in every branch.
+
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+
+class Handle {
+#if defined(_WIN32)
+    U64 fd = 0
+#else
+    I32 fd = 0
+#endif
+    private U8 open = 0
+#ifdef UHC_NEVER
+    private I32 neverThere = 1
+#endif
+    I8* name = nullptr
+
+    constructor(I32 v) {
+        fd = v
+        open = 1
+        name = strdup("h")
+    }
+    destructor() { free(name) }
+    U8 isOpen() { return open }
+
+    object {
+#if 1
+        I32 count = 7
+#endif
+    }
+}
+
+I32 main() {
+    Handle a = Handle(5)
+    Handle b = (Handle&&)a
+    if (b.fd != 5 || !b.isOpen() || a.isOpen() || a.name || strcmp(b.name, "h")) { printf("FAIL\n"); return 1 }
+    a = (Handle&&)b
+    if (a.fd != 5 || b.isOpen() || Handle.count != 7) { printf("FAIL2\n"); return 1 }
+    printf("ifclass ok\n")
+    return 0
+}

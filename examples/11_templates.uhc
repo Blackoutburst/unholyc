@@ -1,47 +1,58 @@
 #include <uhcio.uhh>
 #include <uhcstd.uhh>
 
-namespace Stack {
-    self {
-        List<I32> data
-    }
+// A generic class: Stack<T> is built on the stdlib List<T>
+class Stack<T> {
+    private List<T> data
 
-    U0 push(Stack s, I32 value) {
-        List.add(s.data, value)
-    }
+    U0 push(T value) { data.push(value) }
+    T pop() { return data.pop() }
+    T& peek() { return data.last() }
+    U64 size() { return data.size() }
+    U8 isEmpty() { return data.isEmpty() }
+}
 
-    I32 pop(Stack s) {
-        I32 val = List.last(s.data)
-        List.removeAt(s.data, (I32)List.size(s.data) - 1)
-        return val
+// A generic function
+template<typename T>
+T largest(List<T> items) {
+    T best = items.first()
+    for (T v : items) {
+        if (best < v) best = v
     }
-
-    I32 peek(Stack s) {
-        return List.last(s.data)
-    }
-
-    U64 size(Stack s) {
-        return List.size(s.data)
-    }
+    return best
 }
 
 I32 main() {
-    Stack s
+    Stack<I32> s
 
-    Stack.push(s, 10)
-    Stack.push(s, 20)
-    Stack.push(s, 30)
+    s.push(10)
+    s.push(20)
+    s.push(30)
 
-    Log.info("size = %llu", Stack.size(s))
-    Log.info("peek = %d",   Stack.peek(s))
+    Log.info("size = %llu", s.size())
+    Log.info("peek = %d", s.peek())
 
-    I32 top = Stack.pop(s)
+    I32 top = s.pop()
     Log.info("pop  = %d", top)
-    Log.info("peek = %d", Stack.peek(s))
+    Log.info("peek = %d", s.peek())
 
-    while (Stack.size(s) > 0) {
-        Log.info("pop = %d", Stack.pop(s))
+    while (!s.isEmpty()) {
+        Log.info("pop = %d", s.pop())
     }
+
+    // Same class, another element type
+    Stack<String> words
+    words.push("first")
+    words.push("second")
+    Log.info("String stack top = %T", words.peek())
+
+    List<F64> values
+    values.push(2.5).push(9.75).push(-1.0)
+    Log.info("largest F64 = %f", largest(values))
+
+    List<String> names
+    names.push("carol").push("alice").push("dave")
+    Log.info("largest String = %T", largest(names))
 
     return 0
 }

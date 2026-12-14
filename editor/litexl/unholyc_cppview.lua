@@ -214,6 +214,10 @@ end
 local function headerless_view(out_dir, src)
   local gen = out_dir .. PATHSEP .. "__uhc" .. PATHSEP
   if not system.get_file_info(gen .. "types.hh") then return nil end
+  -- A hand-written header (mixed project) is transpiled as is: show its .hh alone
+  if src:match("%.uhh$") then return nil end
+  -- So is a .uhc with a .uhh twin: no generated layers of its own
+  if system.get_file_info((src:gsub("%.uhc$", ".uhh"))) then return nil end
   local want = basename(src)
   local stem = want:gsub("%.uh[ch]$", "")
   local parts = {

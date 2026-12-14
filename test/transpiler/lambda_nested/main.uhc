@@ -1,0 +1,35 @@
+#include <stdio.h>
+#include <uhcstd.uhh>
+
+// Test: trailing lambdas inside another call's arguments, single- and multi-line,
+// chained after the call, nested two levels deep.
+
+I32 twice(I32 v) { return v * 2 }
+
+I32 main() {
+    List<I32> numbers
+    numbers.push(1).push(42).push(7)
+    I32 fails = 0
+
+    if (!numbers.any() { (n) -> return n == 42 }) fails++
+    I32 x = twice(numbers.filter() { (n) -> return n > 1 }.size())
+    if (x != 4) fails++
+    I32 last = (I32)numbers.map() { (n) -> return n + 1 }.last()
+    if (last != 8) fails++
+
+    I32 big = twice(numbers.filter() { (v) ->
+        I32 doubled = v * 2
+        return doubled > 10
+    }.size())
+    if (big != 4) fails++
+
+    // lambda inside a lambda passed as an argument
+    I32 hits = 0
+    numbers.forEach() { (a) ->
+        hits += (I32)numbers.filter() { (b) -> return b < a }.size()
+    }
+    if (hits != 3) fails++   // 1<42, 1<7, 7<42
+
+    printf(fails ? "FAIL %d\n" : "lambda_nested ok\n", fails)
+    return fails
+}

@@ -3,7 +3,6 @@
 #include <uhcstd.uhh>
 #include <uhcio.uhh>
 #include <uhcmath.uhh>
-#include <lambda.uhh>
 
 // Test: %T format specifier
 // - Namespaces with toString get a specialization
@@ -78,30 +77,30 @@ I32 main() {
         return 1
     }
 
-    // VectorF has built-in toString
-    VectorF v
+    // Vector4f has built-in toString
+    Vector4f v
     v.x = 1.0f
     v.y = 2.0f
     v.z = 3.0f
     v.w = 4.0f
     const I8* vStr = uhc_tostring(v)
     if (vStr == NULL || strlen(vStr) == 0) {
-        printf("FAIL: VectorF uhc_tostring returned empty\n")
+        printf("FAIL: Vector4f uhc_tostring returned empty\n")
         return 1
     }
 
     // %T smoke test via Log
     Log.info("Color: %T", red)
-    Log.info("VectorF: %T", v)
+    Log.info("Vector4f: %T", v)
     Log.info("NoStr: %T", n)
 
     // %T inside lambda
     List<Color> colors
-    List.add(colors, red)
-    List.add(colors, green)
+    colors.push(red)
+    colors.push(green)
 
     I32 lambdaCount = 0
-    forEach(colors) { (c) ->
+    colors.forEach() { (c) ->
         const I8* s = uhc_tostring(c)
         if (strlen(s) > 0) lambdaCount++
     }

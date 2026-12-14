@@ -1,0 +1,31 @@
+// UHC class hierarchy, headerless across files (main.uhc uses it)
+
+class Shape {
+    I32 sides = 0
+    constructor(this.sides)
+    abstract F64 area()
+    open const I8* kind() { return "shape" }
+    I32 describe() { return sides * 100 + (I32)area() }
+    open destructor() { }
+}
+
+class Rect : Shape {
+    F64 w = 0
+    F64 h = 0
+    constructor(F64 w, F64 h) : super(4) {
+        this.w = w
+        this.h = h
+    }
+    override F64 area() { return w * h }
+    override const I8* kind() { return "rect" }
+}
+
+class Square : Rect {
+    constructor(F64 s) : super(s, s)
+    override const I8* kind()       // defined out of line below
+}
+
+const I8* Square.kind() {
+    // super in an out-of-line member: Rect::kind()
+    return super.kind()[0] == 'r' ? "square" : "?"
+}

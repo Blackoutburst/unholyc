@@ -3,35 +3,48 @@
 
 I32 main() {
     List<I32> numbers
+    numbers.push(10).push(20).push(30).push(40)
 
-    List.add(numbers, 10)
-    List.add(numbers, 20)
-    List.add(numbers, 30)
-    List.add(numbers, 40)
+    Log.info("size = %llu", numbers.size())
+    Log.info("first=%d  last=%d", numbers.first(), numbers.last())
+    Log.info("index 1 = %d", numbers[1])
 
-    Log.info("size = %llu", List.size(numbers))
+    numbers.set(1, 99)
+    Log.info("after set index 1 = %d", numbers.get(1))
 
-    I32 first = List.first(numbers)
-    I32 last  = List.last(numbers)
-    Log.info("first=%d  last=%d", first, last)
+    numbers.insert(0, 5)
+    Log.info("after insert(0, 5): first=%d", numbers.first())
 
-    I32 mid = List.get(numbers, 1)
-    Log.info("index 1 = %d", mid)
+    numbers.remove(99)
+    Log.info("after remove(99): size=%llu", numbers.size())
 
-    List.set(numbers, 1, 99)
-    Log.info("after set index 1 = %d", List.get(numbers, 1))
+    numbers.removeAt(0)
+    Log.info("after removeAt(0): first=%d", numbers.first())
 
-    List.addAt(numbers, 5, 0)
-    Log.info("after addAt(5, 0): first=%d", List.first(numbers))
+    I32 popped = numbers.pop()
+    Log.info("pop() = %d, size=%llu", popped, numbers.size())
 
-    List.remove(numbers, 99)
-    Log.info("after remove(99): size=%llu", List.size(numbers))
+    // Range-based for
+    for (I32 n : numbers) {
+        Log.msg("  item: %d", n)
+    }
 
-    List.removeAt(numbers, 0)
-    Log.info("after removeAt(0): first=%d", List.first(numbers))
+    // Lambda methods
+    numbers.push(7).push(3).push(42)
+    List<I32> big = numbers.filter() { (n) -> return n > 10 }
+    List<I32> doubled = numbers.map() { (n) -> return n * 2 }
+    Log.info("filter(> 10): %llu items, map(* 2): last=%d", big.size(), doubled.last())
+    U8 has42 = numbers.any() { (n) -> return n == 42 }
+    U8 allPositive = numbers.all() { (n) -> return n > 0 }
+    Log.info("any(== 42)=%d  all(> 0)=%d", has42, allPositive)
 
-    List.clear(numbers)
-    Log.info("after clear: size=%llu", List.size(numbers))
+    numbers.sort() { (a, b) -> return a < b }
+    numbers.forEach() { (n) ->
+        Log.msg("  sorted: %d", n)
+    }
+
+    numbers.clear()
+    Log.info("after clear: size=%llu isEmpty=%d", numbers.size(), numbers.isEmpty())
 
     return 0
 }

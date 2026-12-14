@@ -1,56 +1,45 @@
 #include <uhcio.uhh>
 #include <uhcmath.uhh>
 
-U0 printMat(Matrix mat) {
-    F32* v = mat.values
-    Log.msg("[ %6.3f %6.3f %6.3f %6.3f ]", v[M00], v[M01], v[M02], v[M03])
-    Log.msg("[ %6.3f %6.3f %6.3f %6.3f ]", v[M10], v[M11], v[M12], v[M13])
-    Log.msg("[ %6.3f %6.3f %6.3f %6.3f ]", v[M20], v[M21], v[M22], v[M23])
-    Log.msg("[ %6.3f %6.3f %6.3f %6.3f ]", v[M30], v[M31], v[M32], v[M33])
+U0 printMat(const I8* title, Matrix m) {
+    Log.msg("%s:", title)
+    Log.msg("[ %6.3f %6.3f %6.3f %6.3f ]", m[M00], m[M01], m[M02], m[M03])
+    Log.msg("[ %6.3f %6.3f %6.3f %6.3f ]", m[M10], m[M11], m[M12], m[M13])
+    Log.msg("[ %6.3f %6.3f %6.3f %6.3f ]", m[M20], m[M21], m[M22], m[M23])
+    Log.msg("[ %6.3f %6.3f %6.3f %6.3f ]", m[M30], m[M31], m[M32], m[M33])
 }
 
 I32 main() {
-    Matrix identity
-    Log.msg("identity:")
-    printMat(identity)
+    Matrix identity // identity by default
+    printMat("identity", identity)
 
     Matrix scaled
-    Matrix.scale(scaled, 2.0f, 3.0f, 1.0f, 1.0f)
-    Log.msg("scale(2,3,1,1):")
-    printMat(scaled)
+    scaled.scale(2.0f, 3.0f, 1.0f)
+    printMat("scale(2,3,1)", scaled)
 
     Matrix translated
-    Matrix.setIdentity(translated)
-    Matrix.translate(translated, 5.0f, 10.0f, 0.0f, 0.0f)
-    Log.msg("translate(5,10,0,0):")
-    printMat(translated)
+    translated.translate(5.0f, 10.0f, 0.0f, 0.0f)
+    printMat("translate(5,10,0,0)", translated)
 
+    // Transform methods return the matrix, so they chain
     Matrix rotated
-    Matrix.setIdentity(rotated)
-    Matrix.rotate(rotated, Math.rad(45.0f), 0.0f, 0.0f, 1.0f)
-    Log.msg("rotate(45 deg, Z):")
-    printMat(rotated)
+    rotated.setIdentity().rotate(Math.rad(45.0f), 0.0f, 0.0f, 1.0f)
+    printMat("rotate(45 deg, Z)", rotated)
 
-    Matrix mul
-    Matrix.multiply(mul, scaled, translated)
-    Log.msg("scale * translate:")
-    printMat(mul)
+    printMat("scale * translate", scaled * translated)
 
-    Matrix proj
-    Matrix.ortho2D(proj, 0.0f, 800.0f, 0.0f, 600.0f, -1.0f, 1.0f)
-    Log.msg("ortho2D(800x600):")
-    printMat(proj)
+    Matrix inv
+    if (scaled.inverse(inv)) {
+        printMat("inverse(scale)", inv)
+        Log.info("scale * inverse == identity: %d", scaled * inv == identity)
+    }
 
-    VectorF eye
-    VectorF center
-    VectorF up
-    VectorF.set(eye,    0.0f, 0.0f, 5.0f, 1.0f)
-    VectorF.set(center, 0.0f, 0.0f, 0.0f, 1.0f)
-    VectorF.set(up,     0.0f, 1.0f, 0.0f, 0.0f)
-    Matrix view
-    Matrix.lookAt(view, eye, center, up)
-    Log.msg("lookAt((0,0,5) -> origin):")
-    printMat(view)
+    printMat("ortho(800x600)", Matrix.ortho(0.0f, 800.0f, 0.0f, 600.0f, -1.0f, 1.0f))
+
+    Vector3f eye = Vector3f(0.0f, 0.0f, 5.0f)
+    Vector3f center = Vector3f(0.0f)
+    Vector3f up = Vector3f(0.0f, 1.0f, 0.0f)
+    printMat("lookAt((0,0,5) -> origin)", Matrix.lookAt(eye, center, up))
 
     return 0
 }

@@ -1,0 +1,203 @@
+/// One key/value pair of a HashMap (what iterating a map yields)
+template<typename K, typename V>
+class HashMapEntry {
+    K key
+    V value
+}
+
+template<typename K, typename V>
+class HashMapIterator {
+    HashMapEntry<K, V>* slots = nullptr
+    U64* hashes = nullptr
+    U64 index = 0
+    U64 cap = 0
+
+    HashMapEntry<K, V>& operator*() { return slots[index] }
+
+    HashMapIterator& operator++() {
+        index++
+        while (index < cap && hashes[index] == 0) index++
+        return *this
+    }
+
+    U8 operator!=(HashMapIterator other) { return index != other.index }
+}
+
+/// Hash map with open addressing (linear probing, no tombstones).
+/// Keys need == and uhcHash(key): integers, pointers, String, or a type with U64 hash().
+template<typename K, typename V>
+class HashMap {
+    private HashMapEntry<K, V>* slots = nullptr
+    private U64* hashes = nullptr // 0 marks an empty slot
+    private U64 cap = 0
+    private U64 count = 0
+
+    constructor(HashMap other) {
+        for (U64 i = 0; i < other.cap; i++)
+            if (other.hashes[i]) put(other.slots[i].key, other.slots[i].value)
+    }
+
+    destructor() {
+        clear()
+        free(slots)
+        free(hashes)
+    }
+
+    /// Insert or overwrite
+    U0 put(const K& key, const V& value) {
+        I64 i = find(key)
+        if (i >= 0) {
+            slots[i].value = value
+            return
+        }
+        insertNew(key, value)
+    }
+
+    /// Insert only when key is absent; 1 if inserted
+    U8 putIfAbsent(const K& key, const V& value) {
+        if (find(key) >= 0) return 0
+        insertNew(key, value)
+        return 1
+    }
+
+    /// Pointer to the value, or nullptr when key is absent
+    V* get(const K& key) {
+        I64 i = find(key)
+        return i >= 0 ? &slots[i].value : nullptr
+    }
+
+    V getOrDefault(const K& key, const V& fallback) {
+        I64 i = find(key)
+        return i >= 0 ? slots[i].value : fallback
+    }
+
+    /// Value for key, inserted as V() when absent
+    V& operator[](const K& key) {
+        I64 i = find(key)
+        if (i < 0) i = insertNew(key, V())
+        return slots[i].value
+    }
+
+    U8 containsKey(const K& key) { return find(key) >= 0 }
+
+    U8 containsValue(const V& value) {
+        for (U64 i = 0; i < cap; i++) if (hashes[i] && slots[i].value == value) return 1
+        return 0
+    }
+
+    /// 1 if key was present
+    U8 remove(const K& key) {
+        I64 found = find(key)
+        if (found < 0) return 0
+        U64 hole = (U64)found
+        slots[hole].~HashMapEntry<K, V>()
+        hashes[hole] = 0
+        count--
+        // Backward shift: pull later entries of the probe run into the hole
+        U64 mask = cap - 1
+        for (U64 j = (hole + 1) & mask; hashes[j]; j = (j + 1) & mask) {
+            U64 home = hashes[j] & mask
+            U8 movable = hole <= j ? (home <= hole || home > j) : (home <= hole && home > j)
+            if (!movable) continue
+            new (slots + hole, UhcPlace{}) HashMapEntry<K, V>((HashMapEntry<K, V>&&)slots[j])
+            slots[j].~HashMapEntry<K, V>()
+            hashes[hole] = hashes[j]
+            hashes[j] = 0
+            hole = j
+        }
+        return 1
+    }
+
+    U64 size() { return count }
+    U8 isEmpty() { return count == 0 }
+
+    U0 clear() {
+        for (U64 i = 0; i < cap; i++) {
+            if (!hashes[i]) continue
+            slots[i].~HashMapEntry<K, V>()
+            hashes[i] = 0
+        }
+        count = 0
+    }
+
+    List<K> keys() {
+        List<K> out
+        for (U64 i = 0; i < cap; i++) if (hashes[i]) out.push(slots[i].key)
+        return out
+    }
+
+    List<V> values() {
+        List<V> out
+        for (U64 i = 0; i < cap; i++) if (hashes[i]) out.push(slots[i].value)
+        return out
+    }
+
+    /// Copy every entry of other, overwriting on collision
+    U0 putAll(HashMap other) {
+        for (U64 i = 0; i < other.cap; i++)
+            if (other.hashes[i]) put(other.slots[i].key, other.slots[i].value)
+    }
+
+    U0 forEach(lambda block(K, V) -> U0) {
+        for (U64 i = 0; i < cap; i++) if (hashes[i]) block(slots[i].key, slots[i].value)
+    }
+
+    HashMapIterator<K, V> begin() {
+        HashMapIterator<K, V> it = { slots, hashes, 0, cap }
+        while (it.index < cap && hashes[it.index] == 0) it.index++
+        return it
+    }
+
+    HashMapIterator<K, V> end() {
+        HashMapIterator<K, V> it = { slots, hashes, cap, cap }
+        return it
+    }
+
+    private U64 hashOf(const K& key) {
+        U64 h = uhcHash(key)
+        return h ? h : 1
+    }
+
+    private I64 find(const K& key) {
+        if (count == 0) return -1
+        U64 h = hashOf(key)
+        U64 mask = cap - 1
+        for (U64 i = h & mask; hashes[i]; i = (i + 1) & mask) {
+            if (hashes[i] == h && slots[i].key == key) return (I64)i
+        }
+        return -1
+    }
+
+    private U64 insertNew(const K& key, const V& value) {
+        if ((count + 1) * 4 > cap * 3) grow()
+        U64 h = hashOf(key)
+        U64 mask = cap - 1
+        U64 i = h & mask
+        while (hashes[i]) i = (i + 1) & mask
+        new (slots + i, UhcPlace{}) HashMapEntry<K, V>{ key, value }
+        hashes[i] = h
+        count++
+        return i
+    }
+
+    private U0 grow() {
+        U64 oldCap = cap
+        HashMapEntry<K, V>* oldSlots = slots
+        U64* oldHashes = hashes
+        cap = cap ? cap * 2 : 16
+        slots = (HashMapEntry<K, V>*)malloc(cap * sizeof(HashMapEntry<K, V>))
+        hashes = (U64*)calloc(cap, sizeof(U64))
+        if (!slots || !hashes) uhcPanic("HashMap: out of memory")
+        U64 mask = cap - 1
+        for (U64 i = 0; i < oldCap; i++) {
+            if (!oldHashes[i]) continue
+            U64 j = oldHashes[i] & mask
+            while (hashes[j]) j = (j + 1) & mask
+            new (slots + j, UhcPlace{}) HashMapEntry<K, V>((HashMapEntry<K, V>&&)oldSlots[i])
+            oldSlots[i].~HashMapEntry<K, V>()
+            hashes[j] = oldHashes[i]
+        }
+        free(oldSlots)
+        free(oldHashes)
+    }
+}

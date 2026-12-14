@@ -5,30 +5,31 @@ I32 main() {
     F32 angle = Math.rad(90.0f)
     Log.info("90 deg in radians = %f", angle)
 
+    // Math helpers are templates: they work on any numeric type
     Log.info("sign(-5)=%d  sign(0)=%d  sign(3)=%d", Math.sign(-5), Math.sign(0), Math.sign(3))
-    Log.info("fsign(-1.5)=%d  fsignf(-1.5)=%f", Math.fsign(-1.5f), Math.fsignf(-1.5f))
+    Log.info("sign(-1.5f)=%f", Math.sign(-1.5f))
 
     Log.info("clamp(150, 0, 100)=%d", Math.clamp(150, 0, 100))
-    Log.info("fclampf(1.8, 0.0, 1.0)=%f", Math.fclampf(1.8f, 0.0f, 1.0f))
+    Log.info("clamp(1.8f, 0.0f, 1.0f)=%f", Math.clamp(1.8f, 0.0f, 1.0f))
+    Log.info("min(3, 7)=%d  max(3, 7)=%d  abs(-2.5)=%f", Math.min(3, 7), Math.max(3, 7), Math.abs(-2.5))
+    Log.info("lerp(0, 10, 0.25)=%f", Math.lerp(0.0f, 10.0f, 0.25f))
 
-    VectorF a
-    VectorF b
-    VectorF.set(a, 1.0f, 0.0f, 0.0f, 0.0f)
-    VectorF.set(b, 0.0f, 1.0f, 0.0f, 0.0f)
+    Vector3f right = Vector3f(1.0f, 0.0f, 0.0f)
+    Vector3f up = Vector3f(0.0f, 1.0f, 0.0f)
 
-    F32 dot = VectorF.dot(a, b)
-    Log.info("dot(right, up) = %f", dot)
+    Log.info("dot(right, up) = %f", right.dot(up))
+    Log.info("cross(right, up) = %T", right.cross(up))
+    Log.info("right + up * 2 = %T", right + up * 2.0f)
 
-    VectorF c
-    VectorF.cross(c, a, b)
-    Log.info("cross(right, up) = (%f, %f, %f)", c.x, c.y, c.z)
+    Vector2f v = Vector2f(3.0f, 4.0f)
+    Log.info("length%T = %f", v, v.length())
 
-    VectorF v
-    VectorF.set(v, 3.0f, 4.0f, 0.0f, 0.0f)
-    Log.info("length(3,4,0,0) = %f", VectorF.length(v))
+    v.normalize()
+    Log.info("normalized = %T", v)
 
-    VectorF.normalize(v)
-    Log.info("normalized = (%f, %f)", v.x, v.y)
+    Vector2i grid = Vector2i(2, 3)
+    grid += Vector2i(1)
+    Log.info("integer vector = %T", grid)
 
     return 0
 }

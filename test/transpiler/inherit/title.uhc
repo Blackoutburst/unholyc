@@ -1,0 +1,10 @@
+#include "title.uhh"
+
+Title.constructor(const I8* text) : super(text) { }
+
+U0 Title.update(F32 dt) {
+    super.update(dt * 2)
+    shown++
+}
+
+I32 Title.draw() const { return 4 }

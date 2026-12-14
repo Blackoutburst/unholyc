@@ -1,0 +1,5 @@
+#pragma once
+// UnholyC standard library: scalar math, vectors and 4x4 matrices.
+#include "uhc/math/math.uhc"
+#include "uhc/math/vector.uhc"
+#include "uhc/math/matrix.uhc"

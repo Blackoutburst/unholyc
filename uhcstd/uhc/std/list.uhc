@@ -1,0 +1,168 @@
+/// Growable array: contiguous storage, O(1) index and push, Kotlin-flavored API.
+/// Elements are moved when it grows, so do not keep pointers into it across a push.
+template<typename T>
+class List {
+    private T* items = nullptr
+    private U64 count = 0
+    private U64 cap = 0
+
+    constructor(List other) {
+        reserve(other.count)
+        for (U64 i = 0; i < other.count; i++) new (items + i, UhcPlace{}) T(other.items[i])
+        count = other.count
+    }
+
+    destructor() {
+        clear()
+        free(items)
+    }
+
+    T& operator[](U64 index) { return get(index) }
+
+    /// Element at index, panics when out of range
+    T& get(U64 index) {
+        if (index >= count) uhcPanic("List: index out of range")
+        return items[index]
+    }
+
+    U0 set(U64 index, const T& value) { get(index) = value }
+
+    /// Append to the end
+    List& push(const T& value) {
+        if (count == cap) {
+            T copy = value // value may live in this list
+            reserve(cap ? cap * 2 : 4)
+            new (items + count, UhcPlace{}) T((T&&)copy)
+        } else {
+            new (items + count, UhcPlace{}) T(value)
+        }
+        count++
+        return *this
+    }
+
+    /// Insert before index (index == size() appends)
+    List& insert(U64 index, const T& value) {
+        if (index > count) uhcPanic("List: index out of range")
+        T copy = value
+        if (count == cap) reserve(cap ? cap * 2 : 4)
+        if (index == count) {
+            new (items + count, UhcPlace{}) T((T&&)copy)
+        } else {
+            new (items + count, UhcPlace{}) T((T&&)items[count - 1])
+            for (U64 i = count - 1; i > index; i--) items[i] = (T&&)items[i - 1]
+            items[index] = (T&&)copy
+        }
+        count++
+        return *this
+    }
+
+    List& pushFront(const T& value) { return insert(0, value) }
+
+    /// Remove and return the last element
+    T pop() {
+        if (count == 0) uhcPanic("List: pop on an empty list")
+        T v = (T&&)items[count - 1]
+        items[--count].~T()
+        return v
+    }
+
+    U0 removeAt(U64 index) {
+        if (index >= count) return
+        for (U64 i = index; i + 1 < count; i++) items[i] = (T&&)items[i + 1]
+        items[--count].~T()
+    }
+
+    /// Remove the first element equal to value; 1 if one was removed
+    U8 remove(const T& value) {
+        I64 i = indexOf(value)
+        if (i < 0) return 0
+        removeAt((U64)i)
+        return 1
+    }
+
+    I64 indexOf(const T& value) {
+        for (U64 i = 0; i < count; i++) if (items[i] == value) return (I64)i
+        return -1
+    }
+
+    U8 contains(const T& value) { return indexOf(value) >= 0 }
+
+    T& first() {
+        if (count == 0) uhcPanic("List: first on an empty list")
+        return items[0]
+    }
+
+    T& last() {
+        if (count == 0) uhcPanic("List: last on an empty list")
+        return items[count - 1]
+    }
+
+    U64 size() { return count }
+    U8 isEmpty() { return count == 0 }
+    /// Raw storage, for C APIs
+    T* data() { return items }
+
+    U0 clear() {
+        for (U64 i = 0; i < count; i++) items[i].~T()
+        count = 0
+    }
+
+    /// Make room for n elements without growing again
+    U0 reserve(U64 n) {
+        if (n <= cap) return
+        T* fresh = (T*)malloc(n * sizeof(T))
+        if (!fresh) uhcPanic("List: out of memory")
+        for (U64 i = 0; i < count; i++) {
+            new (fresh + i, UhcPlace{}) T((T&&)items[i])
+            items[i].~T()
+        }
+        free(items)
+        items = fresh
+        cap = n
+    }
+
+    T* begin() { return items }
+    T* end() { return items + count }
+
+    U0 forEach(lambda block(T) -> U0) {
+        for (U64 i = 0; i < count; i++) block(items[i])
+    }
+
+    /// Elements for which pred is non-zero
+    List filter(lambda pred(T) -> U8) {
+        List out
+        for (U64 i = 0; i < count; i++) if (pred(items[i])) out.push(items[i])
+        return out
+    }
+
+    /// Every element passed through block
+    List map(lambda block(T) -> T) {
+        List out
+        out.reserve(count)
+        for (U64 i = 0; i < count; i++) out.push(block(items[i]))
+        return out
+    }
+
+    U8 any(lambda pred(T) -> U8) {
+        for (U64 i = 0; i < count; i++) if (pred(items[i])) return 1
+        return 0
+    }
+
+    U8 all(lambda pred(T) -> U8) {
+        for (U64 i = 0; i < count; i++) if (!pred(items[i])) return 0
+        return 1
+    }
+
+    /// Stable sort; before(a, b) is non-zero when a goes first
+    U0 sort(lambda before(T, T) -> U8) {
+        for (U64 i = 1; i < count; i++) {
+            T v = (T&&)items[i]
+            U64 j = i
+            while (j > 0 && before(v, items[j - 1])) {
+                items[j] = (T&&)items[j - 1]
+                j--
+            }
+            items[j] = (T&&)v
+        }
+    }
+}

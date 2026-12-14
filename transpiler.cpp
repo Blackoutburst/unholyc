@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <random>
+#include <set>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -84,6 +85,7 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
     std::vector<bool> cfParenStack;
     // true = initializer list  {}; false = code block {}
     std::vector<bool> initBraceStack;
+    std::vector<int>  savedParenDepth; // per brace: paren depth outside a code block, -1 for an initializer
     // true = this brace is the body of a `do`
     std::vector<bool> doBraceStack;
     // true = this brace level is (inside) a function body
@@ -272,6 +274,19 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
 
     // `class Name<T, U> {` - the < > is the template parameter list of a UHC class head
     auto isClassTemplateHead = [&](int idx) -> bool {
+        // `class Name<T> : Base<T> {` - base list ending in a template argument list
+        for (int k = idx; k >= 0; k--) {
+            const Token& t = out[k];
+            if (t.type == TK::SEMICOLON || t.type == TK::LBRACE || t.type == TK::RBRACE) break;
+            if (t.type != TK::IDENT || t.value != "class") continue;
+            int q = prevRealIdx(k);
+            if (q >= 0 && (out[q].type == TK::OTHER && (out[q].value == "<" || out[q].value == ",")))
+                continue; // template<class T>
+            if (q >= 0 && out[q].type == TK::IDENT && out[q].value == "enum") break;
+            for (int j = k + 1; j <= idx; j++)
+                if (out[j].type == TK::OTHER && out[j].value == ":") return true;
+            break;
+        }
         int depth = 0;
         for (int k = idx; k >= 0; k--) {
             const Token& t = out[k];
@@ -380,7 +395,10 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
                 (prev.type == TK::IDENT &&
                  !STMT_START_KW.count(prev.value) &&
                  !NO_SEMI_KW.count(prev.value) &&
-                 !PREFIX_KW.count(prev.value)));
+                 !PREFIX_KW.count(prev.value) &&
+                 // class member modifiers: `override U0 f()`; contextual, so only on the
+                 // same line as the type (a field may be named `open`)
+                 prev.value != "override" && prev.value != "open" && prev.value != "abstract"));
             // `extern "C" I32 f()` - the linkage string does not end a statement
             if (prevEndsStmt && prev.type == TK::STRING) {
                 int pp = prevRealIdx(lastReal);
@@ -452,6 +470,9 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
                 } else if (prev.type == TK::OTHER && prev.value == ">" &&
                            isClassTemplateHead(pr)) {
                     isInit = false;
+                } else if (prev.type == TK::LBRACE && !fnBodyStack.empty() && fnBodyStack.back() &&
+                           !initBraceStack.empty() && !initBraceStack.back()) {
+                    isInit = false; // `{` opening a code block in a function body: scope block
                 } else if (prev.type == TK::STRING) {
                     // `extern "C" {` is a linkage block of declarations, not an initializer
                     int pp = prevRealIdx(pr);
@@ -461,6 +482,10 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
                 }
             }
             initBraceStack.push_back(isInit);
+            // A code block inside parentheses (trailing lambda passed as an argument)
+            // has statements of its own: count its parens from 0.
+            savedParenDepth.push_back(isInit ? -1 : parenDepth);
+            if (!isInit) parenDepth = 0;
             {
                 // A code block after `)` outside any function body opens one
                 bool parentFn = !fnBodyStack.empty() && fnBodyStack.back();
@@ -472,6 +497,10 @@ static std::vector<Token> injectImplicitSemicolons(const std::vector<Token>& tok
             }
             doBraceStack.push_back(isDo);
         } else if (tok.type == TK::RBRACE) {
+            if (!savedParenDepth.empty()) {
+                if (savedParenDepth.back() >= 0) parenDepth = savedParenDepth.back();
+                savedParenDepth.pop_back();
+            }
             if (!initBraceStack.empty()) initBraceStack.pop_back();
             if (!fnBodyStack.empty()) fnBodyStack.pop_back();
             if (!doBraceStack.empty()) {
@@ -961,6 +990,9 @@ collectLambdaDeclsFromHH(const std::vector<Token>& tokens) {
 
 // Class names from every scanned .uhc / .uhh / .hh file (filled in main()).
 static std::unordered_set<std::string> g_classes;
+// Base classes of every class (real tokens of each base, access keywords dropped), from
+// every scanned file: `super` in an out-of-line member needs the class's first base.
+static std::unordered_map<std::string, std::vector<std::vector<Token>>> g_classBases;
 
 namespace cls {
 
@@ -1001,6 +1033,8 @@ struct Head {
     size_t nameIdx  = 0;
     size_t tplOpen  = SIZE_MAX, tplClose = SIZE_MAX;
     size_t bodyOpen = 0;
+    size_t basesColon = SIZE_MAX;                  // `:` of `class Name : Base, Other<T>`
+    std::vector<std::pair<size_t, size_t>> bases;  // token range of each base
 };
 
 // `class Name {` or `class Name<...> {`; not `enum class`, `template<class T>`, `friend class`.
@@ -1020,9 +1054,96 @@ static bool parseHead(const std::vector<Token>& t, size_t i, Head& h) {
         h.tplOpen = k; h.tplClose = c;
         k = nextReal(t, c + 1);
     }
+    if (k < t.size() && isOp(t[k], ":")) {
+        // Base list up to the body's `{`, split at top-level commas
+        size_t b = k + 1, j = b;
+        int ang = 0;
+        for (; j < t.size(); j++) {
+            if (t[j].type == TK::END || t[j].type == TK::SEMICOLON || t[j].type == TK::RBRACE ||
+                t[j].type == TK::LPAREN) return false;
+            if (isOp(t[j], "<")) ang++;
+            else if (isOp(t[j], ">")) ang--;
+            else if (isOp(t[j], ">>")) ang -= 2;
+            else if (ang == 0 && t[j].type == TK::LBRACE) break;
+            else if (ang == 0 && isOp(t[j], ",")) { h.bases.push_back({b, j}); b = j + 1; }
+        }
+        if (j >= t.size()) return false;
+        h.bases.push_back({b, j});
+        h.basesColon = k;
+        k = j;
+    }
     if (k >= t.size() || t[k].type != TK::LBRACE) return false;
     h.bodyOpen = k;
     return true;
+}
+
+static const std::unordered_set<std::string> ACCESS_KW = {"public", "private", "protected", "virtual"};
+
+// Real tokens of each base of h, without access keywords.
+static std::vector<std::vector<Token>> baseTokens(const std::vector<Token>& t, const Head& h) {
+    std::vector<std::vector<Token>> out;
+    for (auto& [b, e] : h.bases) {
+        std::vector<Token> v;
+        for (size_t k = b; k < e; k++)
+            if (!isTrivia(t[k]) && !(t[k].type == TK::IDENT && ACCESS_KW.count(t[k].value) && v.empty()))
+                v.push_back(t[k]);
+        if (!v.empty()) out.push_back(v);
+    }
+    return out;
+}
+
+// Pass 0: `super` inside a class with bases (its body, or an out-of-line `Name.member`
+// definition) → its first base: `super.f(x)` → `Base::f(x)`, `: super(x)` → `: Base(x)`.
+static std::vector<Token> lowerSuper(const std::vector<Token>& t) {
+    bool any = false;
+    for (auto& x : t) if (x.type == TK::IDENT && x.value == "super") { any = true; break; }
+    if (!any) return t;
+    std::unordered_map<std::string, std::vector<std::vector<Token>>> bases = g_classBases;
+    for (size_t i = 0; i < t.size(); i++) {
+        Head h;
+        if (parseHead(t, i, h) && !h.bases.empty()) bases[h.name] = baseTokens(t, h);
+    }
+    // Ranges [b, e) where `super` means a class's base
+    std::vector<std::tuple<size_t, size_t, std::string>> ranges;
+    for (size_t i = 0; i < t.size(); i++) {
+        Head h;
+        if (parseHead(t, i, h)) {
+            if (!h.bases.empty()) ranges.push_back({h.bodyOpen, matchClose(t, h.bodyOpen), h.name});
+            continue;
+        }
+        // `Name . member (...) [: init] {` outside a class body
+        if (t[i].type != TK::IDENT || !bases.count(t[i].value)) continue;
+        size_t d = nextReal(t, i + 1);
+        if (d >= t.size() || t[d].type != TK::DOT) continue;
+        size_t m = nextReal(t, d + 1);
+        size_t lp = m < t.size() ? nextReal(t, m + 1) : t.size();
+        if (lp >= t.size() || t[lp].type != TK::LPAREN) continue;
+        size_t rp = matchClose(t, lp);
+        for (size_t j = rp + 1; j < t.size(); j++) {
+            if (t[j].type == TK::SEMICOLON || t[j].type == TK::RBRACE) break;
+            if (t[j].type == TK::LBRACE) {
+                ranges.push_back({rp + 1, matchClose(t, j), t[i].value});
+                break;
+            }
+        }
+    }
+    std::vector<Token> o;
+    o.reserve(t.size());
+    for (size_t i = 0; i < t.size(); i++) {
+        const Token& x = t[i];
+        if (x.type == TK::IDENT && x.value == "super") {
+            const std::string* cls = nullptr;
+            for (auto& [b, e, n] : ranges) if (i > b && i < e) cls = &n; // innermost wins
+            size_t n = nextReal(t, i + 1);
+            if (cls && n < t.size() && (t[n].type == TK::DOT || t[n].type == TK::LPAREN)) {
+                for (auto bt : bases[*cls].front()) { bt.line = x.line; o.push_back(bt); }
+                if (t[n].type == TK::DOT) { o.push_back({TK::SCOPE, "::", x.line}); i = n; }
+                continue;
+            }
+        }
+        o.push_back(x);
+    }
+    return o;
 }
 
 static bool isClassName(const std::string& n, const std::unordered_set<std::string>& local) {
@@ -1078,14 +1199,16 @@ struct Field {
     bool isArray     = false;
     bool isClassType = false;
     std::vector<Token> type;
+    std::vector<std::vector<std::string>> conds; // enclosing #if chains in the class body
 };
 
-enum class MK { Field, Method, Ctor, Dtor, Init, Object };
+enum class MK { Field, Method, Ctor, Dtor, Init, Object, Directive };
 
 struct Member {
     MK     kind;
     bool   priv;
-    size_t b, f, e; // f = first real token after `private`
+    size_t b, f, e; // f = first real token after `private` / `override` / `open` / `abstract`
+    bool   over = false, open = false, abstr = false;
 };
 
 // Members of a class body / object block in [b, e): each ends at a `;` or at the `}`
@@ -1095,6 +1218,11 @@ static std::vector<Member> splitMembers(const std::vector<Token>& t, size_t b, s
     size_t k = b;
     while (k < e) {
         if (isTrivia(t[k])) { k++; continue; }
+        if (t[k].type == TK::PREPROCESSOR) { // #if / #else / #endif / ... between members
+            ms.push_back({MK::Directive, false, k, k, k + 1});
+            k++;
+            continue;
+        }
         size_t start = k, end = e;
         int depth = 0;
         for (size_t j = k; j < e; j++) {
@@ -1111,7 +1239,19 @@ static std::vector<Member> splitMembers(const std::vector<Token>& t, size_t b, s
         }
         Member m;
         m.b = start; m.e = end; m.priv = false; m.f = start;
-        if (isIdent(t[m.f], "private")) { m.priv = true; m.f = nextReal(t, m.f + 1); }
+        // Prefixes, in any order. `open` / `override` / `abstract` are modifiers only when an
+        // identifier follows (a field may be called `open`).
+        while (m.f < end) {
+            size_t nx = nextReal(t, m.f + 1);
+            bool identNext = nx < end && t[nx].type == TK::IDENT;
+            if (isIdent(t[m.f], "private")) m.priv = true;
+            else if (isIdent(t[m.f], "override") && identNext) m.over = true;
+            else if (isIdent(t[m.f], "open") && identNext) m.open = true;
+            else if (isIdent(t[m.f], "virtual") && identNext) m.open = true;
+            else if (isIdent(t[m.f], "abstract") && identNext) m.abstr = true;
+            else break;
+            m.f = nx;
+        }
         size_t n = nextReal(t, m.f + 1);
         bool nParen = n < e && t[n].type == TK::LPAREN;
         bool nBrace = n < e && t[n].type == TK::LBRACE;
@@ -1195,7 +1335,20 @@ static std::string cppType(const std::string& v) {
     return it != TYPE_MAP.end() ? it->second : v;
 }
 
-// Copy, move and assignment members for a class with a destructor.
+// `#if` chains around a field, as text: opening lines and the matching #endifs.
+static std::string condOpen(const Field& f) {
+    std::string s;
+    for (auto& chain : f.conds) for (auto& line : chain) s += "\n" + line;
+    return s.empty() ? s : s + "\n";
+}
+static std::string condClose(const Field& f) {
+    std::string s;
+    for (size_t c = 0; c < f.conds.size(); c++) s += "\n#endif";
+    return s.empty() ? s : s + "\n";
+}
+
+// Copy, move and assignment members for a class with a destructor. A field under #if
+// (platform handle) is moved in the body, wrapped in the same conditions.
 static std::string specialMembers(const std::string& N, const std::vector<Field>& fields,
                                   bool userCopy) {
     std::string s;
@@ -1207,21 +1360,26 @@ static std::string specialMembers(const std::string& N, const std::vector<Field>
     s += N + "(" + N + "&& __o) noexcept";
     const char* sep = " : ";
     for (auto& f : fields) {
-        if (f.isArray) continue;
+        if (f.isArray || !f.conds.empty()) continue;
         s += sep + f.name + "(static_cast<decltype(" + f.name + ")&&>(__o." + f.name + "))";
         sep = ", ";
     }
     s += " {";
     for (auto& f : fields) {
+        std::string body;
         if (f.isArray)
-            s += " __builtin_memcpy(" + f.name + ", __o." + f.name + ", sizeof(" + f.name + "));";
-        else if (!f.isClassType)
-            s += " __o." + f.name + " = decltype(" + f.name + "){};";
+            body += " __builtin_memcpy(" + f.name + ", __o." + f.name + ", sizeof(" + f.name + "));";
+        else if (!f.conds.empty())
+            body += " " + f.name + " = static_cast<decltype(" + f.name + ")&&>(__o." + f.name + ");";
+        if (!f.isArray && !f.isClassType)
+            body += " __o." + f.name + " = decltype(" + f.name + "){};";
+        if (!body.empty()) s += condOpen(f) + body + condClose(f);
     }
     s += " } ";
     s += N + "& operator=(" + N + "&& __o) noexcept { if (this != &__o) {";
     for (auto& f : fields) {
         const std::string& n = f.name;
+        s += condOpen(f);
         if (f.isArray)
             s += " { unsigned char __t[sizeof(" + n + ")]; __builtin_memcpy(__t, " + n + ", sizeof(" + n +
                  ")); __builtin_memcpy(" + n + ", __o." + n + ", sizeof(" + n + ")); __builtin_memcpy(__o." +
@@ -1230,6 +1388,7 @@ static std::string specialMembers(const std::string& N, const std::vector<Field>
             s += " { auto __t = static_cast<decltype(" + n + ")&&>(" + n + "); " + n +
                  " = static_cast<decltype(" + n + ")&&>(__o." + n + "); __o." + n +
                  " = static_cast<decltype(" + n + ")&&>(__t); }";
+        s += condClose(f);
     }
     s += " } return *this; }";
     return s;
@@ -1319,6 +1478,17 @@ static std::vector<Token> lowerBodies(const std::vector<Token>& t, std::unordere
         }
         em.copy(t, i, h.nameIdx + 1);              // `class Name`
         em.keepLines(t, h.nameIdx + 1, h.bodyOpen);
+        auto bases = baseTokens(t, h);
+        if (!bases.empty()) g_classBases[N] = bases;
+        for (size_t bi = 0; bi < h.bases.size(); bi++) {
+            // `: Base, Other<T>` → `: public Base, public Other<T>` (an explicit access kept)
+            em.sp(); em.op(bi == 0 ? ":" : ",");
+            auto r = realIn(t, h.bases[bi].first, h.bases[bi].second);
+            if (r.empty() || !(t[r[0]].type == TK::IDENT && ACCESS_KW.count(t[r[0]].value))) {
+                em.sp(); em.id("public");
+            }
+            for (size_t x : r) { em.sp(); o.push_back(t[x]); }
+        }
         em.sp();
         o.push_back(t[h.bodyOpen]);
         em.id("public"); em.op(":");
@@ -1328,11 +1498,21 @@ static std::vector<Token> lowerBodies(const std::vector<Token>& t, std::unordere
         std::vector<Field> fields;
         bool hasDtor = false, hasToString = false, userCopy = false, hasDefaultCtor = false;
         int  ctorCount = 0;
+        bool polymorphic = false; // has open / abstract members: its destructor is virtual
+        for (auto& m : members) if (m.open || m.abstr) polymorphic = true;
         std::vector<std::pair<size_t, size_t>> inits; // body ranges of init blocks
+        std::vector<std::vector<std::string>> conds;   // #if chains open at this member
         for (auto& m : members) {
-            if (m.kind == MK::Field) {
+            if (m.kind == MK::Directive) {
+                const std::string& v = t[m.f].value;
+                size_t a = v.find_first_not_of("# \t");
+                std::string w = a == std::string::npos ? "" : v.substr(a, v.find_first_of(" \t(", a) - a);
+                if (w == "if" || w == "ifdef" || w == "ifndef") conds.push_back({v});
+                else if ((w == "elif" || w == "else") && !conds.empty()) conds.back().push_back(v);
+                else if (w == "endif" && !conds.empty()) conds.pop_back();
+            } else if (m.kind == MK::Field) {
                 Field f;
-                if (parseField(t, m, f, local)) fields.push_back(f);
+                if (parseField(t, m, f, local)) { f.conds = conds; fields.push_back(f); }
             } else if (m.kind == MK::Dtor) hasDtor = true;
             else if (m.kind == MK::Ctor) {
                 ctorCount++;
@@ -1354,9 +1534,9 @@ static std::vector<Token> lowerBodies(const std::vector<Token>& t, std::unordere
             return nullptr;
         };
 
-        bool curPriv = false;
+        int curPriv = 0; // 0 public, 1 private, -1 unknown (after a directive)
         auto access = [&](bool priv) {
-            if (priv == curPriv) return;
+            if ((int)priv == curPriv) return;
             em.id(priv ? "private" : "public"); em.op(":"); em.sp();
             curPriv = priv;
         };
@@ -1367,13 +1547,47 @@ static std::vector<Token> lowerBodies(const std::vector<Token>& t, std::unordere
             k = m.e;
             em.line = t[m.f].line;
             switch (m.kind) {
+            case MK::Directive:
+                em.copy(t, m.b, m.e);
+                curPriv = -1; // each #if branch states its own access
+                break;
             case MK::Field:
-            case MK::Method:
                 access(m.priv);
                 em.copy(t, m.f, m.e);
                 break;
+            case MK::Method: {
+                access(m.priv);
+                if (!m.over && !m.open && !m.abstr) { em.copy(t, m.f, m.e); break; }
+                // open → virtual; override → `) override`; abstract → virtual ... = 0;
+                if (m.open || m.abstr) { em.id("virtual"); em.sp(); }
+                size_t lp = SIZE_MAX;
+                for (size_t j = m.f; j < m.e; j++) {
+                    if (isIdent(t[j], "operator")) { // `operator()(...)`: skip the name's ()
+                        size_t a = nextReal(t, j + 1);
+                        if (a < m.e && t[a].type == TK::LPAREN) j = matchClose(t, a);
+                        continue;
+                    }
+                    if (t[j].type == TK::LPAREN) { lp = j; break; }
+                }
+                size_t rp = lp == SIZE_MAX ? SIZE_MAX : matchClose(t, lp);
+                if (rp >= m.e) { em.copy(t, m.f, m.e); break; }
+                size_t after = rp + 1; // past trailing `const` / `noexcept`
+                for (size_t j = nextReal(t, rp + 1); j < m.e && (isIdent(t[j], "const") ||
+                         isIdent(t[j], "noexcept")); j = nextReal(t, j + 1))
+                    after = j + 1;
+                em.copy(t, m.f, after);
+                if (m.over) { em.sp(); em.id("override"); }
+                if (m.abstr) {
+                    em.sp(); em.op("="); em.sp(); em.tok(TK::NUMBER, "0"); em.tok(TK::SEMICOLON, ";");
+                    em.keepLines(t, after, m.e);
+                } else {
+                    em.copy(t, after, m.e);
+                }
+                break;
+            }
             case MK::Dtor:
                 access(m.priv);
+                if (m.open || polymorphic) { em.id("virtual"); em.sp(); }
                 em.op("~"); em.id(N);
                 em.copy(t, nextReal(t, m.f + 1), m.e);
                 break;
@@ -1393,6 +1607,7 @@ static std::vector<Token> lowerBodies(const std::vector<Token>& t, std::unordere
                     em.copy(t, kk, sm.b);
                     kk = sm.e;
                     em.line = t[sm.f].line;
+                    if (sm.kind == MK::Directive) { em.copy(t, sm.b, sm.e); curPriv = -1; continue; }
                     access(sm.priv);
                     em.id("static"); em.sp();
                     if (sm.kind == MK::Field) { em.id("inline"); em.sp(); }
@@ -1430,22 +1645,47 @@ static std::vector<Token> lowerBodies(const std::vector<Token>& t, std::unordere
                     }
                 }
                 o.push_back(t[rp]);
-                auto memInit = [&]() {
-                    for (size_t si = 0; si < shorthand.size(); si++) {
-                        em.sp(); em.op(si == 0 ? ":" : ",");
-                        em.sp(); em.id(shorthand[si]);
-                        em.tok(TK::LPAREN, "("); em.id(shorthand[si]); em.tok(TK::RPAREN, ")");
-                    }
-                };
                 // Body: first `{` after the parameter list; none → declaration only.
                 size_t body = SIZE_MAX;
                 for (size_t j = rp + 1; j < m.e; j++) {
                     if (t[j].type == TK::LBRACE) { body = j; break; }
                     if (t[j].type == TK::SEMICOLON) break;
                 }
-                if (body != SIZE_MAX) {
+                // `constructor(...) : Base(x), y(1)`: the user's initializer list
+                // (super already lowered to the base) comes first, then the shorthand.
+                size_t initColon = SIZE_MAX;
+                {
+                    size_t c = nextReal(t, rp + 1);
+                    if (c < m.e && isOp(t[c], ":")) initColon = c;
+                }
+                size_t initEnd = body != SIZE_MAX ? body : m.e;
+                if (initColon != SIZE_MAX && body == SIZE_MAX) {
+                    while (initEnd > initColon && (isTrivia(t[initEnd - 1]) ||
+                           t[initEnd - 1].type == TK::SEMICOLON)) initEnd--;
+                }
+                auto memInit = [&]() {
+                    bool first = true;
+                    if (initColon != SIZE_MAX) {
+                        em.sp(); em.op(":");
+                        em.copy(t, initColon + 1, initEnd);
+                        first = false;
+                    }
+                    for (size_t si = 0; si < shorthand.size(); si++) {
+                        em.sp(); em.op(first ? ":" : ",");
+                        first = false;
+                        em.sp(); em.id(shorthand[si]);
+                        em.tok(TK::LPAREN, "("); em.id(shorthand[si]); em.tok(TK::RPAREN, ")");
+                    }
+                };
+                if (initColon != SIZE_MAX && body == SIZE_MAX) {
+                    // Initializer list without a body: give it one
                     memInit();
-                    em.copy(t, rp + 1, body + 1);
+                    em.sp(); em.tok(TK::LBRACE, "{"); em.sp(); em.initCall(); em.sp();
+                    em.tok(TK::RBRACE, "}");
+                    em.keepLines(t, initEnd, m.e);
+                } else if (body != SIZE_MAX) {
+                    memInit();
+                    em.copy(t, initColon != SIZE_MAX ? body : rp + 1, body + 1);
                     em.initCall();
                     em.copy(t, body + 1, m.e);
                 } else if (!shorthand.empty()) {
@@ -1470,7 +1710,10 @@ static std::vector<Token> lowerBodies(const std::vector<Token>& t, std::unordere
         for (auto& [b, e] : inits) em.copy(t, b, e);
         em.tok(TK::RBRACE, "}"); em.sp();
         access(false);
-        if (ctorCount == 0 && (!inits.empty() || hasDtor)) {
+        if (!bases.empty()) {
+            // Derived class: no generated default constructor (the base may have none);
+            // write `constructor()` to get one.
+        } else if (ctorCount == 0 && (!inits.empty() || hasDtor)) {
             em.raw(N + "() { __uhc_init(); }"); em.sp();
         } else if (ctorCount > 0 && !hasDefaultCtor) {
             // Declaring any constructor drops C++'s implicit default one: put it back.
@@ -1478,7 +1721,16 @@ static std::vector<Token> lowerBodies(const std::vector<Token>& t, std::unordere
             // default-constructed, so it only fails where `Name x` is actually written.
             em.raw(inits.empty() ? N + "() = default;" : N + "() { __uhc_init(); }"); em.sp();
         }
-        if (hasDtor) { em.raw(specialMembers(N, fields, userCopy)); em.sp(); }
+        if (polymorphic && !hasDtor && bases.empty()) {
+            em.raw("virtual ~" + N + "() = default;"); em.sp();
+        }
+        if (hasDtor && !bases.empty()) {
+            // Derived class: moving is the base's business; just make copying explicit
+            if (!userCopy) {
+                em.raw(N + "(const " + N + "&) = delete; " + N + "& operator=(const " + N + "&) = delete;");
+                em.sp();
+            }
+        } else if (hasDtor) { em.raw(specialMembers(N, fields, userCopy)); em.sp(); }
         o.push_back(t[close]);
 
         i = close + 1;
@@ -1674,11 +1926,26 @@ static std::vector<Token> lowerParams(const std::vector<Token>& t, const std::un
 } // namespace cls
 
 // Class names declared in a token stream (used to seed g_classes across files).
+// %T → %s in a format string; an escaped %% stays as is (so "%%T" prints "%T").
+static std::string rewriteFmtT(const std::string& f) {
+    std::string o;
+    for (size_t i = 0; i < f.size(); i++) {
+        if (f[i] == '%' && i + 1 < f.size()) {
+            if (f[i + 1] == '%') { o += "%%"; i++; continue; }
+            if (f[i + 1] == 'T') { o += "%s"; i++; continue; }
+        }
+        o += f[i];
+    }
+    return o;
+}
+
 static std::unordered_set<std::string> collectClassNames(const std::vector<Token>& tokens) {
     std::unordered_set<std::string> out;
     for (size_t i = 0; i < tokens.size(); i++) {
         cls::Head h;
-        if (cls::parseHead(tokens, i, h)) out.insert(h.name);
+        if (!cls::parseHead(tokens, i, h)) continue;
+        out.insert(h.name);
+        if (!h.bases.empty()) g_classBases[h.name] = cls::baseTokens(tokens, h);
     }
     return out;
 }
@@ -1744,7 +2011,7 @@ static std::vector<Token> lowerToStringKw(const std::vector<Token>& t) {
 
 static std::vector<Token> lowerClasses(const std::vector<Token>& tokens,
                                        std::unordered_set<std::string>& local) {
-    auto a = cls::lowerBodies(cls::lowerToStringKw(tokens), local);
+    auto a = cls::lowerBodies(cls::lowerSuper(cls::lowerToStringKw(tokens)), local);
     if (local.empty() && g_classes.empty()) return a;
     auto b = cls::lowerRefs(a, local);
     return cls::lowerParams(b, local);
@@ -2209,25 +2476,32 @@ class Transpiler {
         std::vector<Token>       bodyTokens;
     };
 
-    ExtractedBody extractBody(size_t& i) {
+    ExtractedBody extractBody(size_t& i) { return extractBodyFrom(tokens, i); }
+
+    // `{ (a, b) -> body }` starting at the `{` at T[i]; i ends past the closing `}`.
+    ExtractedBody extractBodyFrom(const std::vector<Token>& T, size_t& i) {
+        auto nextNonWS = [&](size_t k) {
+            while (k < T.size() && isWSTok(T[k])) k++;
+            return k;
+        };
         ExtractedBody result;
 
         i++;
 
         size_t j = nextNonWS(i);
 
-        if (j < tokens.size() && tokens[j].type == TK::LPAREN) {
+        if (j < T.size() && T[j].type == TK::LPAREN) {
             size_t save_j = j;
             j++;
             std::vector<std::string> params;
             bool valid = true;
             while (true) {
                 j = nextNonWS(j);
-                if (j >= tokens.size() || tokens[j].type == TK::END) { valid = false; break; }
-                if (tokens[j].type == TK::RPAREN) { j++; break; }
-                if (tokens[j].type == TK::OTHER && tokens[j].value == ",") { j++; continue; }
-                if (tokens[j].type == TK::IDENT) {
-                    params.push_back(tokens[j].value);
+                if (j >= T.size() || T[j].type == TK::END) { valid = false; break; }
+                if (T[j].type == TK::RPAREN) { j++; break; }
+                if (T[j].type == TK::OTHER && T[j].value == ",") { j++; continue; }
+                if (T[j].type == TK::IDENT) {
+                    params.push_back(T[j].value);
                     j++;
                 } else {
                     valid = false; break;
@@ -2235,9 +2509,9 @@ class Transpiler {
             }
             if (valid) {
                 size_t j2 = nextNonWS(j);
-                if (j2 < tokens.size() && tokens[j2].type == TK::OTHER && tokens[j2].value == "-") {
+                if (j2 < T.size() && T[j2].type == TK::OTHER && T[j2].value == "-") {
                     size_t j3 = nextNonWS(j2 + 1);
-                    if (j3 < tokens.size() && tokens[j3].type == TK::OTHER && tokens[j3].value == ">") {
+                    if (j3 < T.size() && T[j3].type == TK::OTHER && T[j3].value == ">") {
                         result.headerParams = params;
                         i = j3 + 1;
                     } else {
@@ -2254,8 +2528,8 @@ class Transpiler {
         }
 
         int depth = 1;
-        while (i < tokens.size()) {
-            const Token& t = tokens[i];
+        while (i < T.size()) {
+            const Token& t = T[i];
             if (t.type == TK::END) break;
             if (t.type == TK::LBRACE) { depth++; result.bodyTokens.push_back(t); i++; continue; }
             if (t.type == TK::RBRACE) {
@@ -2275,6 +2549,11 @@ class Transpiler {
     // safe and lets the body read and modify any local, whatever its type. Emitting it
     // in place also means it sees every declaration visible at the call site.
     void emitInlineLambda(const LambdaReg& reg, const ExtractedBody& eb) {
+        out << inlineLambdaText(reg, eb);
+    }
+
+    std::string inlineLambdaText(const LambdaReg& reg, const ExtractedBody& eb) {
+        std::ostringstream out;
         out << "[&](";
         // argCTypes may be empty when the registry came from a compiled .hh;
         // fall back to the header's parameter count so params are still emitted.
@@ -2287,6 +2566,7 @@ class Transpiler {
             if (k < eb.headerParams.size()) out << " " << eb.headerParams[k];
         }
         out << ") {" << transpileTokensToString(eb.bodyTokens) << "}";
+        return out.str();
     }
 
     // Type built from a literal in `"lit" + expr`: the stdlib's self struct, or a
@@ -2360,11 +2640,7 @@ class Transpiler {
                     if (tPositions.back() >= argRanges.size()) {
                         buf << tok.value; i++; continue;
                     }
-                    std::string newFmt = tok.value;
-                    size_t p = 0;
-                    while ((p = newFmt.find("%T", p)) != std::string::npos) {
-                        newFmt.replace(p, 2, "%s"); p += 2;
-                    }
+                    std::string newFmt = rewriteFmtT(tok.value);
                     buf << newFmt;
                     std::unordered_set<size_t> tSet(tPositions.begin(), tPositions.end());
                     for (size_t ai = 0; ai < argRanges.size(); ai++) {
@@ -2425,6 +2701,8 @@ class Transpiler {
                     };
                     replaceAll(val, ".uhh\"", ".hh\"");
                     replaceAll(val, ".uhh>",  ".hh>");
+                    replaceAll(val, ".uhc\"", ".hh\""); // a .uhc's generated header
+                    replaceAll(val, ".uhc>",  ".hh>");
                 }
                 buf << val; i++; continue;
             }
@@ -2434,6 +2712,31 @@ class Transpiler {
 
             if (tok.type == TK::IDENT) {
                 const std::string& v = tok.value;
+
+                // `f(args) { (x) -> ... }` inside a lambda body: a nested trailing lambda
+                if (LambdaReg* reg = findLambdaReg(v)) {
+                    size_t lp = nextNonWSLocal(i + 1), rp = SIZE_MAX;
+                    if (lp < toks.size() && toks[lp].type == TK::LPAREN) {
+                        int d = 0;
+                        for (size_t k = lp; k < toks.size() && toks[k].type != TK::END; k++) {
+                            if (toks[k].type == TK::LPAREN) d++;
+                            else if (toks[k].type == TK::RPAREN && --d == 0) { rp = k; break; }
+                        }
+                    }
+                    size_t lb = rp == SIZE_MAX ? SIZE_MAX : nextNonWSLocal(rp + 1);
+                    if (lb < toks.size() && toks[lb].type == TK::LBRACE) {
+                        std::vector<Token> args(toks.begin() + lp + 1, toks.begin() + rp);
+                        bool hasArgs = false;
+                        for (auto& a : args) if (!isWSTok(a)) { hasArgs = true; break; }
+                        args.push_back({TK::END, "", tok.line});
+                        size_t bi = lb;
+                        ExtractedBody eb = extractBodyFrom(toks, bi);
+                        buf << v << "(" << transpileTokensToString(args) << (hasArgs ? ", " : "")
+                            << inlineLambdaText(*reg, eb) << ")";
+                        i = bi;
+                        continue;
+                    }
+                }
 
                 if (v == "self") {
                     buf << "struct It"; i++; continue;
@@ -2731,6 +3034,27 @@ public:
                     cf.parenDepthAtOpen = parenDepth;
                     cf.outLenAtArgStart = (size_t)out.tellp();
                     callStack.push_back(cf);
+                } else if (parenDepth > 1 && inFunctionBody) {
+                    // Call nested in another call's arguments: `f(x, l.any() { ... })`
+                    size_t p = i;
+                    while (p > 0 && isWSTok(tokens[p - 1])) p--;
+                    if (p > 0 && tokens[p - 1].type == TK::IDENT &&
+                        !CONTROL_FLOW_KW.count(tokens[p - 1].value)) {
+                        std::string name = tokens[p - 1].value;
+                        size_t q = p - 1;
+                        while (q > 0 && isWSTok(tokens[q - 1])) q--;
+                        if (q > 1 && (tokens[q - 1].type == TK::DOT || tokens[q - 1].type == TK::SCOPE)) {
+                            size_t r = q - 1;
+                            while (r > 0 && isWSTok(tokens[r - 1])) r--;
+                            if (r > 0 && tokens[r - 1].type == TK::IDENT && namespaces.count(tokens[r - 1].value))
+                                name = tokens[r - 1].value + "::" + name;
+                        }
+                        CallFrame cf;
+                        cf.calleeName       = name;
+                        cf.parenDepthAtOpen = parenDepth;
+                        cf.outLenAtArgStart = (size_t)out.tellp();
+                        callStack.push_back(cf);
+                    }
                 }
                 lastIdentAtDepth0.clear();
                 out << tok.value; i++; continue;
@@ -2806,12 +3130,7 @@ public:
                     // printf-style call and the string is left alone.
                     if (tPositions.back() < argRanges.size()) {
                         // Rewrite %T → %s in format string
-                        std::string newFmt = tok.value;
-                        size_t p = 0;
-                        while ((p = newFmt.find("%T", p)) != std::string::npos) {
-                            newFmt.replace(p, 2, "%s");
-                            p += 2;
-                        }
+                        std::string newFmt = rewriteFmtT(tok.value);
                         out << newFmt;
                         std::unordered_set<size_t> tSet(tPositions.begin(), tPositions.end());
                         for (size_t ai = 0; ai < argRanges.size(); ai++) {
@@ -2934,6 +3253,8 @@ public:
                     };
                     replaceAll(val, ".uhh\"", ".hh\"");
                     replaceAll(val, ".uhh>",  ".hh>");
+                    replaceAll(val, ".uhc\"", ".hh\""); // a .uhc's generated header
+                    replaceAll(val, ".uhc>",  ".hh>");
                 }
                 lastIdentAtDepth0.clear();
                 out << val;
@@ -3581,6 +3902,21 @@ private:
             }
         }
         bool top = !seenDecl && wrap.empty();
+        // A top-of-file #if block holding declarations is not shared: its condition
+        // must follow those declarations into whichever layer they land in.
+        if (top && (w == "if" || w == "ifdef" || w == "ifndef")) {
+            int depth = 0;
+            for (size_t j = k + 1; j < t.size() && t[j].type != TK::END; j++) {
+                if (t[j].type == TK::PREPROCESSOR) {
+                    std::string w2 = directiveWord(t[j].value);
+                    if (w2 == "if" || w2 == "ifdef" || w2 == "ifndef") depth++;
+                    else if (w2 == "endif" && depth-- == 0) break;
+                    continue;
+                }
+                if (!isTrivia(t[j]) && t[j].type != TK::SEMICOLON) { top = false; break; }
+            }
+            if (!top) seenDecl = true;
+        }
         if (w == "if" || w == "ifdef" || w == "ifndef") {
             if (top) { sharedConds++; fp->shared.push_back(t[k]); return; }
             conds.push_back({v});
@@ -3784,6 +4120,10 @@ private:
             }
             exportName(name);
             addType(name, b, e);
+            // Default template arguments are on the forward declaration; the
+            // definition must not repeat them.
+            if (tplEnd != SIZE_MAX && !name.empty() && !kw.count("typedef"))
+                fp->types.back().piece.toks = stripTemplateDefaults(b, e, R[1], tplEnd - 1);
             return;
         }
         if (kw.count("typedef") || (kw.count("using") && !(head.type == TK::IDENT && head.value == "namespace"))) {
@@ -3850,6 +4190,17 @@ private:
         size_t rb = lb == SIZE_MAX ? e : matchClose(t, lb);
         if (rb > e) rb = e;
         size_t ms = lb == SIZE_MAX ? e : lb + 1;
+        // Base classes (`class B : public A, public C<T> {`) must be complete first
+        if (lb != SIZE_MAX) {
+            bool inBases = false;
+            int ang = 0;
+            for (size_t j = b; j < lb; j++) {
+                if (isOp(t[j], "<")) ang++;
+                else if (isOp(t[j], ">")) { if (ang) ang--; }
+                else if (ang == 0 && isOp(t[j], ":")) inBases = true;
+                else if (inBases && t[j].type == TK::IDENT) ti.hard.insert(t[j].value);
+            }
+        }
         auto member = [&](size_t mb, size_t me) {
             bool isFn = false;
             for (size_t j = mb; j < me; j++) {
@@ -3943,6 +4294,26 @@ private:
         auto r = cls::realIn(t, lp + 1, rp);
         if (r.empty()) return 0;
         return cls::splitTop(t, lp + 1, rp).size();
+    }
+
+    // Tokens [b, e) with default arguments removed from the template list (la, ra).
+    std::vector<Token> stripTemplateDefaults(size_t b, size_t e, size_t la, size_t ra) const {
+        std::vector<Token> o;
+        for (size_t j = b; j < e; j++) {
+            if (j > la && j < ra && isOp(t[j], "=")) {
+                int d = 0;
+                while (j < ra) {
+                    if (t[j].type == TK::LPAREN || isOp(t[j], "<")) d++;
+                    else if (t[j].type == TK::RPAREN || isOp(t[j], ">")) d--;
+                    else if (d == 0 && isOp(t[j], ",")) break;
+                    j++;
+                }
+                j--;
+                continue;
+            }
+            o.push_back(t[j]);
+        }
+        return o;
     }
 
     // Tokens [b, e) with default arguments removed from the parameter list (lp, rp).
@@ -4146,13 +4517,36 @@ static std::string includeLine(const fs::path& from, const fs::path& to) {
     return "#include \"" + to.lexically_relative(from.parent_path()).generic_string() + "\"\n";
 }
 
+// `pre` (whole lines) before a transpiled file, then a #line directive so the output's
+// own lines keep mapping to the source.
+static std::string prependLines(const std::string& pre, const std::string& out,
+                                const std::string& sourceName) {
+    if (pre.empty()) return out;
+    std::string esc;
+    for (char c : sourceName) {
+        if (c == '\\' || c == '"') esc += '\\';
+        esc += c;
+    }
+    return pre + "#line 1 \"" + esc + "\"\n" + out;
+}
+
 // Transpile every .uhc of a headerless project; returns false on error.
+// Generated header of one headerless file and the names it exports.
+struct GenHeader {
+    fs::path hh;
+    std::unordered_set<std::string> exports;
+};
+
+// `stems`: every project .uhc / .uhh (an #include of one is dropped: the generated
+// headers already provide it). `projectHeaders`: transpiled hand-written headers
+// (.hh of a .uhh) that the generated layers include after the forward declarations.
 static bool runHeaderless(const std::vector<fs::path>& files, const fs::path& inRoot,
-                          const fs::path& outRoot, const std::unordered_set<std::string>& ns,
+                          const fs::path& outRoot, const std::unordered_set<std::string>& stems,
+                          const std::vector<fs::path>& projectHeaders,
+                          const std::unordered_set<std::string>& ns,
                           const std::unordered_set<std::string>& userToString,
-                          const std::unordered_map<std::string, LambdaReg>& lambdas, bool verbose) {
-    std::unordered_set<std::string> stems;
-    for (auto& f : files) stems.insert(f.stem().string());
+                          const std::unordered_map<std::string, LambdaReg>& lambdas, bool verbose,
+                          std::vector<GenHeader>& generated) {
 
     std::vector<hl::FileParts> parts(files.size());
     for (size_t i = 0; i < files.size(); i++) {
@@ -4197,6 +4591,8 @@ static bool runHeaderless(const std::vector<fs::path>& files, const fs::path& in
         fwd += emit(sh, i);
     }
     for (size_t i = 0; i < parts.size(); i++) fwd += emit(hl::assemble(parts[i].fwdDecls), i);
+    // Hand-written headers see the generated types as forward declarations
+    for (auto& h : projectHeaders) fwd += includeLine(fwdPath, h);
     for (size_t i = 0; i < parts.size(); i++) fwd += emit(hl::assemble(parts[i].enums), i);
     for (size_t i = 0; i < parts.size(); i++) fwd += emit(hl::assemble(parts[i].aliases), i);
     writeIfChanged(fwdPath, fwd);
@@ -4267,6 +4663,7 @@ static bool runHeaderless(const std::vector<fs::path>& files, const fs::path& in
         fs::path cc = ccPath(i);
         writeIfChanged(cc, includeLine(cc, hh) + emit(hl::assemble(parts[i].src), i));
         if (verbose) std::cout << parts[i].path.string() << "  ->  " << cc.string() << " + .hh\n";
+        generated.push_back({hh, parts[i].exports});
     }
     return true;
 }
@@ -4395,16 +4792,50 @@ int main(int argc, char* argv[]) {
 
     inRoot = fs::canonical(inRoot);
 
-    // No .uhh in the project: headers are generated (see runHeaderless).
-    bool headerless = true;
-    forEachFile(inRoot, outRoot, [&](const fs::path& path) {
-        if (path.extension() == ".uhh") headerless = false;
-    });
-    std::vector<fs::path> headerlessFiles;
+    // Headers are optional, per file. foo.uhh beside foo.uhc is foo's hand-written
+    // header (both transpiled as written); a .uhh with no .uhc twin is a facade header.
+    // Every other .uhc gets generated headers (see runHeaderless).
     auto inGenDir = [&](const fs::path& path) {
         auto rel = path.lexically_relative(inRoot).generic_string();
         return rel.rfind("__uhc/", 0) == 0;
     };
+    auto twinOf = [](fs::path p, const char* ext) { return p.replace_extension(ext); };
+    std::set<fs::path> uhhFiles;
+    std::vector<fs::path> uhcFiles;
+    forEachFile(inRoot, outRoot, [&](const fs::path& path) {
+        if (inGenDir(path)) return;
+        if (path.extension() == ".uhh") uhhFiles.insert(path);
+        else if (path.extension() == ".uhc") uhcFiles.push_back(path);
+    });
+    std::vector<fs::path> headerlessFiles;
+    std::set<fs::path>    pairedSources; // .uhc with a hand-written .uhh
+    std::unordered_set<std::string> projectStems;
+    for (auto& f : uhcFiles) {
+        projectStems.insert(f.stem().string());
+        if (uhhFiles.count(twinOf(f, ".uhh"))) pairedSources.insert(f);
+        else headerlessFiles.push_back(f);
+    }
+    std::sort(headerlessFiles.begin(), headerlessFiles.end());
+    // `unholyc file.uhc -o bin`: build that file alone (e.g. one of several examples in a
+    // directory). Transpile-only keeps the whole project: editors preview one file of it.
+    if (driverMode && !singleInputFile.empty() &&
+        std::find(headerlessFiles.begin(), headerlessFiles.end(), singleInputFile) != headerlessFiles.end())
+        headerlessFiles = { singleInputFile };
+    // Only the named file (no copies of other C/C++ files): legacy projects, and the driver
+    bool singleOnly = !singleInputFile.empty() && (headerlessFiles.empty() || driverMode);
+    // Hand-written headers the generated layers include: every .uhh that does not
+    // itself include a .uhc (a facade over generated headers would include them back).
+    std::vector<fs::path> projectHeaders;
+    for (auto& h : uhhFiles) {
+        projectStems.insert(h.stem().string());
+        bool facade = false;
+        for (auto& tok : Lexer(readFile(h.string())).tokenize())
+            if (tok.type == TK::PREPROCESSOR && tok.value.find("include") != std::string::npos &&
+                (tok.value.find(".uhc\"") != std::string::npos || tok.value.find(".uhc>") != std::string::npos))
+                facade = true;
+        if (!facade) projectHeaders.push_back(relativeOutputPath(h, inRoot, outRoot));
+    }
+    fs::path fwdHeader = outRoot / "__uhc" / "fwd.hh";
 
     std::unordered_set<std::string> globalNS;
     std::unordered_set<std::string> globalUserToStringNS;
@@ -4449,7 +4880,7 @@ int main(int argc, char* argv[]) {
     auto scanLambdas = [&](const fs::path& dir) {
         forEachFile(dir, outRoot, [&](const fs::path& path) {
             auto ext = path.extension().string();
-            if (ext != ".uhh" && ext != ".hh" && !(headerless && ext == ".uhc"))
+            if (ext != ".uhh" && ext != ".hh" && ext != ".uhc")
                 return; // don't read assets, objects, ...
             auto src    = readFile(path.string());
             auto tokens = Lexer(src).tokenize();
@@ -4477,12 +4908,17 @@ int main(int argc, char* argv[]) {
 
     std::unordered_set<std::string> writtenOutputs;
 
+    std::vector<GenHeader> generated;
+    if (!headerlessFiles.empty() &&
+        !runHeaderless(headerlessFiles, inRoot, outRoot, projectStems, projectHeaders, globalNS,
+                       globalUserToStringNS, globalLambdas, verbose, generated))
+        return 1;
+
     forEachFile(inRoot, outRoot, [&](const fs::path& path) {
         auto ext     = path.extension().string();
-        if (headerless) {
-            if (inGenDir(path)) return;                 // generated headers of an earlier run
-            if (ext == ".uhc") { headerlessFiles.push_back(path); return; }
-        } else if (!singleInputFile.empty() && path != singleInputFile) return;
+        if (inGenDir(path)) return;                     // generated headers of an earlier run
+        if (ext == ".uhc" && !pairedSources.count(path)) return; // headerless: done above
+        if (singleOnly && path != singleInputFile && path != twinOf(singleInputFile, ".uhh")) return;
         if (ext != ".uhc" && ext != ".uhh" && !copyExts.count(ext)) return;
 
         auto outPath = relativeOutputPath(path, inRoot, outRoot);
@@ -4495,7 +4931,23 @@ int main(int argc, char* argv[]) {
             auto fileInfo = collectNSInfo(tokens);
             auto output   = transpile(tokens, globalNS, fileInfo, globalUserToStringNS, globalLambdas,
                                       lineDirectiveName(path));
-            writeFile(outPath.string(), output);
+            // Mixed project: a hand-written header sees the generated types (forward
+            // declared); its source gets the generated headers of the files it uses.
+            std::string pre;
+            if (!generated.empty()) {
+                // `#pragma once` first: fwd.hh includes this header back, which must
+                // be a no-op (a class cannot be defined twice)
+                if (ext == ".uhh" && fs::exists(twinOf(path, ".uhc")))
+                    pre = "#pragma once\n" + includeLine(outPath, fwdHeader);
+                if (ext == ".uhc") {
+                    std::unordered_set<std::string> idents;
+                    for (auto& tok : tokens) if (tok.type == TK::IDENT) idents.insert(tok.value);
+                    for (auto& g : generated)
+                        for (auto& n : g.exports)
+                            if (idents.count(n)) { pre += includeLine(outPath, g.hh); break; }
+                }
+            }
+            writeFile(outPath.string(), prependLines(pre, output, lineDirectiveName(path)));
             if (verbose) std::cout << path.string() << "  ->  " << outPath.string() << "\n";
         } else {
             // A .cc / .hh next to a .uhc / .uhh of the same name is that file's output
@@ -4503,7 +4955,8 @@ int main(int argc, char* argv[]) {
             // copying the stale one could overwrite the fresh output.
             if (ext == ".cc" || ext == ".hh") {
                 fs::path twin = path;
-                twin.replace_extension(ext == ".cc" || headerless ? ".uhc" : ".uhh");
+                twin.replace_extension(".uhc");
+                if (!fs::exists(twin) && ext == ".hh") twin.replace_extension(".uhh");
                 if (fs::exists(twin)) {
                     if (verbose) std::cout << path.string() << "  (skipped, generated from " << twin.filename().string() << ")\n";
                     return;
@@ -4516,13 +4969,6 @@ int main(int argc, char* argv[]) {
             if (verbose) std::cout << path.string() << "  ->  " << outPath.string() << " (copied)\n";
         }
     });
-
-    if (headerless && !headerlessFiles.empty()) {
-        std::sort(headerlessFiles.begin(), headerlessFiles.end());
-        if (!runHeaderless(headerlessFiles, inRoot, outRoot, globalNS, globalUserToStringNS,
-                           globalLambdas, verbose))
-            return 1;
-    }
 
     // Transpile .uhh headers from user -I dirs into the output tree, keeping their
     // path relative to the include dir, so `#include "a/b.uhh"` (rewritten to

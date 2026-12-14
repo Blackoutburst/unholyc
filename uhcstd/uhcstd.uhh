@@ -1,0 +1,11 @@
+#pragma once
+// UnholyC standard library: containers, strings and OS basics.
+// Facade header: each line pulls the generated header of one stdlib source.
+#include "uhc/std/string.uhc"
+#include "uhc/std/list.uhc"
+#include "uhc/std/hashmap.uhc"
+#include "uhc/std/buffer.uhc"
+#include "uhc/std/mutex.uhc"
+#include "uhc/std/thread.uhc"
+#include "uhc/std/time.uhc"
+#include "uhc/std/library.uhc"

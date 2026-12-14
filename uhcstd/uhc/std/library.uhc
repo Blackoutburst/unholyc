@@ -1,0 +1,63 @@
+#if defined(_WIN32) || defined(_WIN64)
+    #include <winsock2.h>
+    #include <windows.h>
+#else
+    #include <dlfcn.h>
+#endif
+
+#if defined(_WIN32) || defined(_WIN64)
+typedef HMODULE UhcLibraryHandle
+#else
+typedef U0* UhcLibraryHandle
+#endif
+
+/// Shared library loaded at run time. Unloaded with the object; not copyable.
+class DynamicLibrary {
+    UhcLibraryHandle handle = nullptr
+    String name
+
+    /// Load by name or path; check isValid()
+    constructor(String name)
+    destructor() { unload() }
+
+    U8 isValid()
+    /// Address of an exported symbol, or nullptr
+    U0* get(String symbol)
+    U0 unload()
+}
+
+U8 DynamicLibrary.isValid() { return handle != nullptr }
+
+#if defined(_WIN32) || defined(_WIN64)
+DynamicLibrary.constructor(String name) {
+    this->name = name
+    handle = LoadLibraryA(name.cstr())
+    if (!handle) fprintf(stderr, "DynamicLibrary: cannot load %s\n", name.cstr())
+}
+
+U0* DynamicLibrary.get(String symbol) {
+    if (!handle) return nullptr
+    return (U0*)GetProcAddress(handle, symbol.cstr())
+}
+
+U0 DynamicLibrary.unload() {
+    if (handle) FreeLibrary(handle)
+    handle = nullptr
+}
+#else
+DynamicLibrary.constructor(String name) {
+    this->name = name
+    handle = dlopen(name.cstr(), RTLD_LAZY)
+    if (!handle) fprintf(stderr, "DynamicLibrary: %s\n", dlerror())
+}
+
+U0* DynamicLibrary.get(String symbol) {
+    if (!handle) return nullptr
+    return dlsym(handle, symbol.cstr())
+}
+
+U0 DynamicLibrary.unload() {
+    if (handle) dlclose(handle)
+    handle = nullptr
+}
+#endif

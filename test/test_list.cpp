@@ -2,120 +2,232 @@
 #include <uhcstd.hh>
 #include <uhcmath.hh>
 
-TEST_CASE("List empty state", "[list]") {
-    List::It<int> lst;
-    CHECK(List::size(lst) == 0);
+static List<int> makeList(std::initializer_list<int> vals) {
+    List<int> lst;
+    for (int v : vals) lst.push(v);
+    return lst;
 }
 
-TEST_CASE("List::add and size", "[list]") {
-    List::It<int> lst;
-    List::add(lst, 10);
-    List::add(lst, 20);
-    List::add(lst, 30);
-    CHECK(List::size(lst) == 3);
+static bool listIs(List<int>& l, std::initializer_list<int> vals) {
+    if (l.size() != vals.size()) return false;
+    unsigned long long i = 0;
+    for (int v : vals) if (l[i++] != v) return false;
+    return true;
+}
+
+TEST_CASE("List empty state", "[list]") {
+    List<int> lst;
+    CHECK(lst.size() == 0);
+    CHECK(lst.isEmpty());
+    CHECK(lst.begin() == lst.end());
+    CHECK(lst.indexOf(1) == -1);
+}
+
+TEST_CASE("List::push and size", "[list]") {
+    List<int> lst;
+    lst.push(10).push(20).push(30); // push chains
+    CHECK(lst.size() == 3);
+    CHECK(lst.isEmpty() == 0);
 }
 
 TEST_CASE("List::first and last", "[list]") {
-    List::It<int> lst;
-    List::add(lst, 10);
-    List::add(lst, 20);
-    List::add(lst, 30);
-    CHECK(List::first(lst) == 10);
-    CHECK(List::last(lst)  == 30);
+    auto lst = makeList({10, 20, 30});
+    CHECK(lst.first() == 10);
+    CHECK(lst.last()  == 30);
+    lst.first() = 1;
+    lst.last() = 3;
+    CHECK(listIs(lst, {1, 20, 3}));
 }
 
-TEST_CASE("List::get", "[list]") {
-    List::It<int> lst;
-    List::add(lst, 10);
-    List::add(lst, 20);
-    List::add(lst, 30);
-    CHECK(List::get(lst, 0) == 10);
-    CHECK(List::get(lst, 1) == 20);
-    CHECK(List::get(lst, 2) == 30);
+TEST_CASE("List::get and operator[]", "[list]") {
+    auto lst = makeList({10, 20, 30});
+    CHECK(lst.get(0) == 10);
+    CHECK(lst.get(1) == 20);
+    CHECK(lst[2] == 30);
+    lst[1] = 21;
+    CHECK(lst.get(1) == 21);
 }
 
 TEST_CASE("List::set", "[list]") {
-    List::It<int> lst;
-    List::add(lst, 10);
-    List::add(lst, 20);
-    List::set(lst, 1, 99);
-    CHECK(List::get(lst, 1) == 99);
+    auto lst = makeList({10, 20});
+    lst.set(1, 99);
+    CHECK(lst.get(1) == 99);
 }
 
-TEST_CASE("List::addAt", "[list]") {
-    List::It<int> lst;
-    List::add(lst, 10);
-    List::add(lst, 30);
-    List::addAt(lst, 20, 1);
-    CHECK(List::size(lst) == 3);
-    CHECK(List::get(lst, 0) == 10);
-    CHECK(List::get(lst, 1) == 20);
-    CHECK(List::get(lst, 2) == 30);
+TEST_CASE("List::insert in the middle", "[list]") {
+    auto lst = makeList({10, 30});
+    lst.insert(1, 20);
+    CHECK(listIs(lst, {10, 20, 30}));
 }
 
-TEST_CASE("List::addAt at front", "[list]") {
-    List::It<int> lst;
-    List::add(lst, 10);
-    List::addAt(lst, 5, 0);
-    CHECK(List::first(lst) == 5);
-    CHECK(List::size(lst) == 2);
+TEST_CASE("List::insert at front and at end", "[list]") {
+    auto lst = makeList({10});
+    lst.insert(0, 5);
+    CHECK(lst.first() == 5);
+    lst.insert(lst.size(), 15);
+    CHECK(listIs(lst, {5, 10, 15}));
+}
+
+TEST_CASE("List::insert into a full list grows it", "[list]") {
+    List<int> lst;
+    for (int i = 0; i < 4; i++) lst.push(i); // initial capacity is 4
+    lst.insert(2, 100);
+    CHECK(listIs(lst, {0, 1, 100, 2, 3}));
+    lst.insert(0, -1);
+    CHECK(listIs(lst, {-1, 0, 1, 100, 2, 3}));
+}
+
+TEST_CASE("List::pushFront", "[list]") {
+    auto lst = makeList({2, 3});
+    lst.pushFront(1);
+    CHECK(listIs(lst, {1, 2, 3}));
+}
+
+TEST_CASE("List::pop returns and removes the last element", "[list]") {
+    auto lst = makeList({1, 2, 3});
+    CHECK(lst.pop() == 3);
+    CHECK(lst.pop() == 2);
+    CHECK(lst.size() == 1);
+    CHECK(lst.pop() == 1);
+    CHECK(lst.isEmpty());
 }
 
 TEST_CASE("List::remove found", "[list]") {
-    List::It<int> lst;
-    List::add(lst, 10);
-    List::add(lst, 20);
-    List::add(lst, 30);
-    unsigned char removed = List::remove(lst, 20);
-    CHECK(removed != 0);
-    CHECK(List::size(lst) == 2);
-    CHECK(List::get(lst, 0) == 10);
-    CHECK(List::get(lst, 1) == 30);
+    auto lst = makeList({10, 20, 30, 20});
+    CHECK(lst.remove(20) != 0);
+    CHECK(listIs(lst, {10, 30, 20})); // only the first match
 }
 
 TEST_CASE("List::remove not found", "[list]") {
-    List::It<int> lst;
-    List::add(lst, 10);
-    unsigned char removed = List::remove(lst, 99);
-    CHECK(removed == 0);
-    CHECK(List::size(lst) == 1);
+    auto lst = makeList({10});
+    CHECK(lst.remove(99) == 0);
+    CHECK(lst.size() == 1);
 }
 
 TEST_CASE("List::removeAt", "[list]") {
-    List::It<int> lst;
-    List::add(lst, 10);
-    List::add(lst, 20);
-    List::add(lst, 30);
-    List::removeAt(lst, 1);
-    CHECK(List::size(lst) == 2);
-    CHECK(List::get(lst, 0) == 10);
-    CHECK(List::get(lst, 1) == 30);
+    auto lst = makeList({10, 20, 30});
+    lst.removeAt(1);
+    CHECK(listIs(lst, {10, 30}));
+    lst.removeAt(5); // out of range: no-op
+    CHECK(lst.size() == 2);
+    lst.removeAt(1);
+    lst.removeAt(0);
+    CHECK(lst.isEmpty());
+}
+
+TEST_CASE("List::indexOf and contains", "[list]") {
+    auto lst = makeList({5, 6, 7, 6});
+    CHECK(lst.indexOf(6) == 1);
+    CHECK(lst.indexOf(7) == 2);
+    CHECK(lst.indexOf(8) == -1);
+    CHECK(lst.contains(5));
+    CHECK(lst.contains(9) == 0);
 }
 
 TEST_CASE("List::clear", "[list]") {
-    List::It<int> lst;
-    List::add(lst, 1);
-    List::add(lst, 2);
-    List::clear(lst);
-    CHECK(List::size(lst) == 0);
+    auto lst = makeList({1, 2});
+    lst.clear();
+    CHECK(lst.size() == 0);
+    lst.push(3); // usable after clear
+    CHECK(lst.first() == 3);
+}
+
+TEST_CASE("List::reserve keeps elements and avoids regrowth", "[list]") {
+    auto lst = makeList({1, 2, 3});
+    lst.reserve(100);
+    CHECK(listIs(lst, {1, 2, 3}));
+    int* before = lst.data();
+    for (int i = 0; i < 97; i++) lst.push(i);
+    CHECK(lst.data() == before);
+    CHECK(lst.size() == 100);
+}
+
+TEST_CASE("List grows through many pushes", "[list]") {
+    List<int> lst;
+    for (int i = 0; i < 10000; i++) lst.push(i);
+    REQUIRE(lst.size() == 10000);
+    long long sum = 0;
+    for (int v : lst) sum += v;
+    CHECK(sum == 10000LL * 9999 / 2);
+    CHECK(lst[9999] == 9999);
+}
+
+TEST_CASE("List push of its own element survives growth", "[list]") {
+    auto lst = makeList({1, 2, 3, 4}); // full at capacity 4
+    lst.push(lst[0]);
+    CHECK(listIs(lst, {1, 2, 3, 4, 1}));
+}
+
+TEST_CASE("List range-for and data()", "[list]") {
+    auto lst = makeList({1, 2, 3});
+    for (int& v : lst) v *= 10;
+    CHECK(listIs(lst, {10, 20, 30}));
+    CHECK(lst.data()[1] == 20);
+}
+
+TEST_CASE("List copy is deep", "[list]") {
+    auto a = makeList({1, 2, 3});
+    List<int> b(a);
+    b.push(4);
+    b[0] = 100;
+    CHECK(listIs(a, {1, 2, 3}));
+    CHECK(listIs(b, {100, 2, 3, 4}));
+
+    List<int> c = makeList({9});
+    c = a;
+    CHECK(listIs(c, {1, 2, 3}));
+    c.push(5);
+    CHECK(a.size() == 3);
 }
 
 TEST_CASE("List works with float elements", "[list]") {
-    List::It<float> lst;
-    List::add(lst, 1.5f);
-    List::add(lst, 2.5f);
-    CHECK(List::size(lst) == 2);
-    CHECK(List::first(lst) == 1.5f);
-    CHECK(List::last(lst)  == 2.5f);
+    List<float> lst;
+    lst.push(1.5f);
+    lst.push(2.5f);
+    CHECK(lst.size() == 2);
+    CHECK(lst.first() == 1.5f);
+    CHECK(lst.last()  == 2.5f);
 }
 
-TEST_CASE("List works with VectorF elements", "[list]") {
-    List::It<VectorF::It> lst;
-    VectorF::It v1 = {1.0f, 0.0f, 0.0f, 0.0f};
-    VectorF::It v2 = {0.0f, 1.0f, 0.0f, 0.0f};
-    List::add(lst, v1);
-    List::add(lst, v2);
-    CHECK(List::size(lst) == 2);
-    CHECK(List::get(lst, 0).x == 1.0f);
-    CHECK(List::get(lst, 1).y == 1.0f);
+TEST_CASE("List works with Vector3f elements", "[list]") {
+    List<Vector3f> lst;
+    lst.push(Vector3f(1.0f, 0.0f, 0.0f));
+    lst.push(Vector3f(0.0f, 1.0f, 0.0f));
+    CHECK(lst.size() == 2);
+    CHECK(lst.get(0).x == 1.0f);
+    CHECK(lst.get(1).y == 1.0f);
+}
+
+TEST_CASE("List works with String elements", "[list]") {
+    List<String> lst;
+    lst.push(String("a"));
+    lst.push(String("b"));
+    lst.insert(1, String("mid"));
+    for (int i = 0; i < 20; i++) lst.push(String::format("s%d", i)); // forces moves on growth
+    CHECK(lst.size() == 23);
+    CHECK(lst[0] == String("a"));
+    CHECK(lst[1] == String("mid"));
+    CHECK(lst[2] == String("b"));
+    CHECK(lst[22] == String("s19"));
+    CHECK(lst.indexOf(String("s5")) == 8);
+    CHECK(lst.remove(String("mid")));
+    CHECK(lst[1] == String("b"));
+    String popped = lst.pop();
+    CHECK(popped == String("s19"));
+
+    List<String> copy(lst);
+    copy[0] += "!";
+    CHECK(lst[0] == String("a"));
+    CHECK(copy[0] == String("a!"));
+}
+
+TEST_CASE("List of Lists", "[list]") {
+    List<List<int>> grid;
+    for (int r = 0; r < 5; r++) {
+        List<int> row;
+        for (int c = 0; c < 5; c++) row.push(r * 10 + c);
+        grid.push(row);
+    }
+    CHECK(grid.size() == 5);
+    CHECK(grid[3][4] == 34);
 }

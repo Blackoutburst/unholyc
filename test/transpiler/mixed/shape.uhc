@@ -1,0 +1,14 @@
+// Headerless: no shape.uhh, its headers are generated.
+#include <stdio.h>
+
+class Shape {
+    I32 sides = 0
+    constructor(this.sides)
+    I32 corners() { return sides }
+}
+
+I32 shapeTotal(Shape* s, I32 n) {
+    I32 t = 0
+    for (I32 i = 0; i < n; i++) t += s[i].sides
+    return t
+}

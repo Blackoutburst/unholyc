@@ -1,0 +1,165 @@
+/// Little-endian byte order for Buffer
+#define UHC_LITTLE_ENDIAN 0
+/// Big-endian byte order for Buffer
+#define UHC_BIG_ENDIAN 1
+
+/// Binary buffer with a cursor: typed reads and writes in either byte order.
+/// Owns its bytes unless made with Buffer.wrap.
+class Buffer {
+    U8* data = nullptr
+    U64 size = 0
+    /// Offset of the next get / put
+    U64 cursor = 0
+    /// UHC_LITTLE_ENDIAN (default) or UHC_BIG_ENDIAN
+    U8 order = UHC_LITTLE_ENDIAN
+    private U8 owned = 0
+
+    /// size zeroed bytes
+    constructor(U64 size)
+    /// Copy of n bytes
+    constructor(const U0* bytes, U64 n)
+    constructor(Buffer other)
+    destructor() { if (owned) free(data) }
+
+    U0 setOrder(U8 order)
+    /// Cursor back to 0
+    U0 reset()
+    U0 seek(U64 offset)
+    /// Bytes left after the cursor
+    U64 remaining()
+
+    I8  getI8()
+    U8  getU8()
+    I16 getI16()
+    U16 getU16()
+    I32 getI32()
+    U32 getU32()
+    I64 getI64()
+    U64 getU64()
+    F32 getF32()
+    F64 getF64()
+
+    U0 putI8(I8 v)
+    U0 putU8(U8 v)
+    U0 putI16(I16 v)
+    U0 putU16(U16 v)
+    U0 putI32(I32 v)
+    U0 putU32(U32 v)
+    U0 putI64(I64 v)
+    U0 putU64(U64 v)
+    U0 putF32(F32 v)
+    U0 putF64(F64 v)
+
+    object {
+        /// View over memory the caller keeps alive (not freed by the Buffer)
+        Buffer wrap(U0* bytes, U64 n) {
+            Buffer b
+            b.data = (U8*)bytes
+            b.size = n
+            return b
+        }
+    }
+
+    private U64 read(U32 n)
+    private U0 write(U64 v, U32 n)
+}
+
+Buffer.constructor(U64 size) {
+    data = (U8*)calloc(size ? size : 1, 1)
+    if (!data) uhcPanic("Buffer: out of memory")
+    this.size = size
+    owned = 1
+}
+
+Buffer.constructor(const U0* bytes, U64 n) {
+    data = (U8*)malloc(n ? n : 1)
+    if (!data) uhcPanic("Buffer: out of memory")
+    if (n) memcpy(data, bytes, n)
+    size = n
+    owned = 1
+}
+
+Buffer.constructor(Buffer other) {
+    data = (U8*)malloc(other.size ? other.size : 1)
+    if (!data) uhcPanic("Buffer: out of memory")
+    if (other.size) memcpy(data, other.data, other.size)
+    size = other.size
+    cursor = other.cursor
+    order = other.order
+    owned = 1
+}
+
+U0 Buffer.setOrder(U8 order) { this->order = order }
+U0 Buffer.reset() { cursor = 0 }
+U64 Buffer.remaining() { return cursor < size ? size - cursor : 0 }
+
+U0 Buffer.seek(U64 offset) {
+    if (offset > size) uhcPanic("Buffer: seek past the end")
+    cursor = offset
+}
+
+U64 Buffer.read(U32 n) {
+    if (cursor + n > size) uhcPanic("Buffer: read past the end")
+    U8* p = data + cursor
+    cursor += n
+    U64 v = 0
+    for (U32 i = 0; i < n; i++) {
+        U32 shift = order == UHC_LITTLE_ENDIAN ? i * 8 : (n - 1 - i) * 8
+        v |= (U64)p[i] << shift
+    }
+    return v
+}
+
+U0 Buffer.write(U64 v, U32 n) {
+    if (cursor + n > size) uhcPanic("Buffer: write past the end")
+    U8* p = data + cursor
+    cursor += n
+    for (U32 i = 0; i < n; i++) {
+        U32 shift = order == UHC_LITTLE_ENDIAN ? i * 8 : (n - 1 - i) * 8
+        p[i] = (U8)(v >> shift)
+    }
+}
+
+I8  Buffer.getI8()  { return (I8)read(1) }
+U8  Buffer.getU8()  { return (U8)read(1) }
+I16 Buffer.getI16() { return (I16)read(2) }
+U16 Buffer.getU16() { return (U16)read(2) }
+I32 Buffer.getI32() { return (I32)read(4) }
+U32 Buffer.getU32() { return (U32)read(4) }
+I64 Buffer.getI64() { return (I64)read(8) }
+U64 Buffer.getU64() { return read(8) }
+
+F32 Buffer.getF32() {
+    U32 bits = (U32)read(4)
+    F32 f
+    memcpy(&f, &bits, 4)
+    return f
+}
+
+F64 Buffer.getF64() {
+    U64 bits = read(8)
+    F64 f
+    memcpy(&f, &bits, 8)
+    return f
+}
+
+U0 Buffer.putI8(I8 v)   { write((U8)v, 1) }
+U0 Buffer.putU8(U8 v)   { write(v, 1) }
+U0 Buffer.putI16(I16 v) { write((U16)v, 2) }
+U0 Buffer.putU16(U16 v) { write(v, 2) }
+U0 Buffer.putI32(I32 v) { write((U32)v, 4) }
+U0 Buffer.putU32(U32 v) { write(v, 4) }
+U0 Buffer.putI64(I64 v) { write((U64)v, 8) }
+U0 Buffer.putU64(U64 v) { write(v, 8) }
+
+U0 Buffer.putF32(F32 v) {
+    U32 bits
+    memcpy(&bits, &v, 4)
+    write(bits, 4)
+}
+
+U0 Buffer.putF64(F64 v) {
+    U64 bits
+    memcpy(&bits, &v, 8)
+    write(bits, 8)
+}

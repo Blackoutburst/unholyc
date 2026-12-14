@@ -1,0 +1,15 @@
+#include "api.uhh"
+
+namespace Api {
+    Api create() {
+        Api a
+        return a
+    }
+
+    // Uses the headerless shape.uhc: its generated header is included automatically.
+    U0 add(Api a, Shape* s) {
+        a.total += shapeTotal(s, 1)
+    }
+
+    I32 version() { return API_VERSION }
+}

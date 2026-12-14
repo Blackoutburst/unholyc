@@ -1,0 +1,211 @@
+#if defined(_WIN32) || defined(_WIN64)
+    #include <winsock2.h>
+    #include <ws2tcpip.h>
+    #include <windows.h>
+#else
+    #include <arpa/inet.h>
+    #include <netinet/in.h>
+    #include <sys/socket.h>
+    #include <unistd.h>
+#endif
+
+#if defined(_WIN32) || defined(_WIN64)
+typedef SOCKET UhcSocket
+#else
+typedef I32 UhcSocket
+#endif
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
+/// TCP connection. Closed with the object; not copyable (move it).
+class TcpClient {
+    UhcSocket sockfd = 0
+    private U8 open = 0
+
+    /// Connect to ip:port (IPv4 dotted address); check isConnected()
+    constructor(String ip, U16 port)
+    /// Take ownership of an already connected socket
+    constructor(UhcSocket fd)
+    destructor() { close() }
+
+    U8 isConnected()
+    U0 close()
+    /// Send all n bytes; 1 on success
+    U8 write(const U0* data, U64 n)
+    U8 write(String text)
+    /// Receive up to n bytes; count read, 0 when the peer closed, -1 on error
+    I64 read(U0* data, U64 n)
+    /// Receive exactly n bytes; 1 on success
+    U8 readAll(U0* data, U64 n)
+}
+
+/// Callback of TcpServer.listen, run on its own thread with the accepted client
+typedef U0 (*TcpHandler)(TcpClient* client)
+
+/// Listening TCP socket. Closed with the object; not copyable.
+class TcpServer {
+    UhcSocket sockfd = 0
+    U16 slots = 0
+    private U8 open = 0
+    private U8 running = 0
+
+    /// Bind to port on every interface; check isOpen()
+    constructor(U16 port, U16 slots = 16)
+    destructor() { close() }
+
+    U8 isOpen()
+    U0 close()
+    /// Wait for one client (blocking); check its isConnected()
+    TcpClient accept()
+    /// Accept clients until stop(): each one runs handler(client) on a new thread,
+    /// and is closed and freed when the handler returns
+    U0 listen(TcpHandler handler)
+    /// Make listen() return after its current accept
+    U0 stop()
+}
+
+#if defined(_WIN32) || defined(_WIN64)
+    #define UHC_SOCKET_OK(fd) ((fd) != INVALID_SOCKET)
+    #define UHC_CLOSE_SOCKET(fd) closesocket(fd)
+
+// Winsock is started once per process and left running until exit.
+static U8 netInit() {
+    static U8 ready = 0
+    if (ready) return 1
+    WSADATA data
+    if (WSAStartup(MAKEWORD(2, 2), &data) != 0) return 0
+    ready = 1
+    return 1
+}
+#else
+    #define UHC_SOCKET_OK(fd) ((fd) >= 0)
+    #define UHC_CLOSE_SOCKET(fd) ::close(fd)
+
+static U8 netInit() { return 1 }
+#endif
+
+TcpClient.constructor(String ip, U16 port) {
+    if (!netInit()) return
+    UhcSocket fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+    if (!UHC_SOCKET_OK(fd)) return
+    struct sockaddr_in addr
+    memset(&addr, 0, sizeof(addr))
+    addr.sin_family = AF_INET
+    addr.sin_port = htons(port)
+    if (inet_pton(AF_INET, ip.cstr(), &addr.sin_addr) <= 0 ||
+        connect(fd, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
+        UHC_CLOSE_SOCKET(fd)
+        return
+    }
+    sockfd = fd
+    open = 1
+}
+
+TcpClient.constructor(UhcSocket fd) {
+    sockfd = fd
+    open = UHC_SOCKET_OK(fd)
+}
+
+U8 TcpClient.isConnected() { return open }
+
+U0 TcpClient.close() {
+    if (open) UHC_CLOSE_SOCKET(sockfd)
+    open = 0
+}
+
+U8 TcpClient.write(const U0* data, U64 n) {
+    if (!open) return 0
+    U64 sent = 0
+    while (sent < n) {
+        I64 k = send(sockfd, (const I8*)data + sent, (I32)(n - sent), MSG_NOSIGNAL)
+        if (k <= 0) return 0
+        sent += (U64)k
+    }
+    return 1
+}
+
+U8 TcpClient.write(String text) {
+    return write(text.cstr(), text.length)
+}
+
+I64 TcpClient.read(U0* data, U64 n) {
+    if (!open) return -1
+    return recv(sockfd, (I8*)data, (I32)n, 0)
+}
+
+U8 TcpClient.readAll(U0* data, U64 n) {
+    U64 got = 0
+    while (got < n) {
+        I64 k = read((I8*)data + got, n - got)
+        if (k <= 0) return 0
+        got += (U64)k
+    }
+    return 1
+}
+
+TcpServer.constructor(U16 port, U16 slots) {
+    this->slots = slots
+    if (!netInit()) return
+    UhcSocket fd = socket(AF_INET, SOCK_STREAM, 0)
+    if (!UHC_SOCKET_OK(fd)) return
+    I32 yes = 1
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const I8*)&yes, sizeof(yes))
+    struct sockaddr_in addr
+    memset(&addr, 0, sizeof(addr))
+    addr.sin_family = AF_INET
+    addr.sin_addr.s_addr = INADDR_ANY
+    addr.sin_port = htons(port)
+    if (bind(fd, (struct sockaddr*)&addr, sizeof(addr)) != 0 || ::listen(fd, slots) != 0) {
+        UHC_CLOSE_SOCKET(fd)
+        return
+    }
+    sockfd = fd
+    open = 1
+}
+
+U8 TcpServer.isOpen() { return open }
+
+U0 TcpServer.close() {
+    if (open) UHC_CLOSE_SOCKET(sockfd)
+    open = 0
+    running = 0
+}
+
+U0 TcpServer.stop() { running = 0 }
+
+TcpClient TcpServer.accept() {
+    if (!open) return TcpClient((UhcSocket)-1)
+    return TcpClient((UhcSocket)::accept(sockfd, nullptr, nullptr))
+}
+
+struct TcpSession {
+    TcpHandler handler
+    TcpClient* client
+}
+
+static U0* tcpSessionMain(U0* arg) {
+    TcpSession s = *(TcpSession*)arg
+    free(arg)
+    s.handler(s.client)
+    s.client->~TcpClient()
+    free(s.client)
+    return nullptr
+}
+
+U0 TcpServer.listen(TcpHandler handler) {
+    running = open
+    while (running) {
+        TcpClient c = accept()
+        if (!running) break
+        if (!c.isConnected()) continue
+        TcpClient* heap = (TcpClient*)malloc(sizeof(TcpClient))
+        TcpSession* s = (TcpSession*)malloc(sizeof(TcpSession))
+        if (!heap || !s) uhcPanic("TcpServer: out of memory")
+        new (heap, UhcPlace{}) TcpClient((TcpClient&&)c)
+        s->handler = handler
+        s->client = heap
+        Thread t = Thread(tcpSessionMain, s) // detached when t goes out of scope
+    }
+}

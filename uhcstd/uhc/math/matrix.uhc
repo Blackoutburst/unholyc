@@ -1,0 +1,223 @@
+// Element indices of Matrix.values: Mrc = row r, column c (row-major storage)
+#define M00 0x00
+#define M01 0x01
+#define M02 0x02
+#define M03 0x03
+#define M10 0x04
+#define M11 0x05
+#define M12 0x06
+#define M13 0x07
+#define M20 0x08
+#define M21 0x09
+#define M22 0x0A
+#define M23 0x0B
+#define M30 0x0C
+#define M31 0x0D
+#define M32 0x0E
+#define M33 0x0F
+
+/// 4x4 F32 matrix, row-major, identity by default. values can be handed to
+/// OpenGL / Vulkan as is (row 3 holds the translation).
+class Matrix {
+    F32 values[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }
+
+    F32& operator[](U32 index) { return values[index] }
+    Matrix operator*(Matrix other) { return Matrix.multiply(*this, other) }
+    Matrix operator+(Matrix other)
+    Matrix operator-(Matrix other)
+    Matrix operator*(F32 s)
+    U8 operator==(Matrix other)
+    U8 operator!=(Matrix other) { return !(*this == other) }
+
+    Matrix& setIdentity()
+    /// this = this * other
+    Matrix& mul(Matrix other)
+    Matrix& scale(F32 x, F32 y, F32 z, F32 w = 1.0f)
+    /// Move by (x, y, z); w scales the existing row 3 (keep 0 for a plain translation)
+    Matrix& translate(F32 x, F32 y, F32 z, F32 w = 0.0f)
+    /// Rotate by angle radians around the axis (x, y, z)
+    Matrix& rotate(F32 angle, F32 x, F32 y, F32 z)
+    Matrix transposed()
+    /// Inverse into result; 0 (result untouched) when not invertible
+    U8 inverse(Matrix& result)
+
+    object {
+        Matrix identity() {
+            Matrix m
+            return m
+        }
+
+        /// left * right (row-vector convention)
+        Matrix multiply(Matrix left, Matrix right)
+        /// Orthographic projection, OpenGL depth range [-1, 1]
+        Matrix ortho(F32 left, F32 right, F32 bottom, F32 top, F32 near, F32 far)
+        /// Orthographic projection, Vulkan depth range [0, 1]
+        Matrix orthoVk(F32 left, F32 right, F32 bottom, F32 top, F32 near, F32 far)
+        /// Perspective projection; fov in degrees
+        Matrix perspective(F32 width, F32 height, F32 fov, F32 near, F32 far)
+        /// View matrix looking from eye at center
+        Matrix lookAt(Vector3f eye, Vector3f center, Vector3f up)
+    }
+}
+
+Matrix Matrix.operator+(Matrix other) {
+    Matrix r
+    for (U32 i = 0; i < 16; i++) r.values[i] = values[i] + other.values[i]
+    return r
+}
+
+Matrix Matrix.operator-(Matrix other) {
+    Matrix r
+    for (U32 i = 0; i < 16; i++) r.values[i] = values[i] - other.values[i]
+    return r
+}
+
+Matrix Matrix.operator*(F32 s) {
+    Matrix r
+    for (U32 i = 0; i < 16; i++) r.values[i] = values[i] * s
+    return r
+}
+
+U8 Matrix.operator==(Matrix other) {
+    for (U32 i = 0; i < 16; i++) if (values[i] != other.values[i]) return 0
+    return 1
+}
+
+Matrix& Matrix.setIdentity() {
+    for (U32 i = 0; i < 16; i++) values[i] = i % 5 == 0 ? 1.0f : 0.0f
+    return *this
+}
+
+Matrix& Matrix.mul(Matrix other) {
+    *this = Matrix.multiply(*this, other)
+    return *this
+}
+
+Matrix Matrix.multiply(Matrix left, Matrix right) {
+    Matrix r
+    for (U32 row = 0; row < 4; row++) {
+        for (U32 col = 0; col < 4; col++) {
+            F32 sum = 0.0f
+            for (U32 k = 0; k < 4; k++) sum += left.values[row * 4 + k] * right.values[k * 4 + col]
+            r.values[row * 4 + col] = sum
+        }
+    }
+    return r
+}
+
+Matrix& Matrix.scale(F32 x, F32 y, F32 z, F32 w) {
+    F32 f[4] = { x, y, z, w }
+    for (U32 row = 0; row < 4; row++)
+        for (U32 col = 0; col < 4; col++) values[row * 4 + col] *= f[row]
+    return *this
+}
+
+Matrix& Matrix.translate(F32 x, F32 y, F32 z, F32 w) {
+    Matrix c = *this
+    for (U32 col = 0; col < 4; col++)
+        values[12 + col] += c.values[col] * x + c.values[4 + col] * y + c.values[8 + col] * z + c.values[12 + col] * w
+    return *this
+}
+
+Matrix& Matrix.rotate(F32 angle, F32 x, F32 y, F32 z) {
+    Matrix c = *this
+    F32 co = cosf(angle)
+    F32 si = sinf(angle)
+    F32 t = 1.0f - co
+    F32 f[3][3] = {
+        { x * x * t + co,     x * y * t + z * si, x * z * t - y * si },
+        { x * y * t - z * si, y * y * t + co,     y * z * t + x * si },
+        { x * z * t + y * si, y * z * t - x * si, z * z * t + co     },
+    }
+    for (U32 row = 0; row < 3; row++)
+        for (U32 col = 0; col < 4; col++)
+            values[row * 4 + col] = c.values[col] * f[row][0] + c.values[4 + col] * f[row][1] + c.values[8 + col] * f[row][2]
+    return *this
+}
+
+Matrix Matrix.transposed() {
+    Matrix r
+    for (U32 row = 0; row < 4; row++)
+        for (U32 col = 0; col < 4; col++) r.values[col * 4 + row] = values[row * 4 + col]
+    return r
+}
+
+U8 Matrix.inverse(Matrix& result) {
+    F32* s = values
+    F32 c[16]
+    c[0]  =  s[5]*s[10]*s[15] - s[5]*s[11]*s[14] - s[9]*s[6]*s[15] + s[9]*s[7]*s[14] + s[13]*s[6]*s[11] - s[13]*s[7]*s[10]
+    c[1]  = -s[1]*s[10]*s[15] + s[1]*s[11]*s[14] + s[9]*s[2]*s[15] - s[9]*s[3]*s[14] - s[13]*s[2]*s[11] + s[13]*s[3]*s[10]
+    c[2]  =  s[1]*s[6]*s[15]  - s[1]*s[7]*s[14]  - s[5]*s[2]*s[15] + s[5]*s[3]*s[14] + s[13]*s[2]*s[7]  - s[13]*s[3]*s[6]
+    c[3]  = -s[1]*s[6]*s[11]  + s[1]*s[7]*s[10]  + s[5]*s[2]*s[11] - s[5]*s[3]*s[10] - s[9]*s[2]*s[7]   + s[9]*s[3]*s[6]
+    c[4]  = -s[4]*s[10]*s[15] + s[4]*s[11]*s[14] + s[8]*s[6]*s[15] - s[8]*s[7]*s[14] - s[12]*s[6]*s[11] + s[12]*s[7]*s[10]
+    c[5]  =  s[0]*s[10]*s[15] - s[0]*s[11]*s[14] - s[8]*s[2]*s[15] + s[8]*s[3]*s[14] + s[12]*s[2]*s[11] - s[12]*s[3]*s[10]
+    c[6]  = -s[0]*s[6]*s[15]  + s[0]*s[7]*s[14]  + s[4]*s[2]*s[15] - s[4]*s[3]*s[14] - s[12]*s[2]*s[7]  + s[12]*s[3]*s[6]
+    c[7]  =  s[0]*s[6]*s[11]  - s[0]*s[7]*s[10]  - s[4]*s[2]*s[11] + s[4]*s[3]*s[10] + s[8]*s[2]*s[7]   - s[8]*s[3]*s[6]
+    c[8]  =  s[4]*s[9]*s[15]  - s[4]*s[11]*s[13] - s[8]*s[5]*s[15] + s[8]*s[7]*s[13] + s[12]*s[5]*s[11] - s[12]*s[7]*s[9]
+    c[9]  = -s[0]*s[9]*s[15]  + s[0]*s[11]*s[13] + s[8]*s[1]*s[15] - s[8]*s[3]*s[13] - s[12]*s[1]*s[11] + s[12]*s[3]*s[9]
+    c[10] =  s[0]*s[5]*s[15]  - s[0]*s[7]*s[13]  - s[4]*s[1]*s[15] + s[4]*s[3]*s[13] + s[12]*s[1]*s[7]  - s[12]*s[3]*s[5]
+    c[11] = -s[0]*s[5]*s[11]  + s[0]*s[7]*s[9]   + s[4]*s[1]*s[11] - s[4]*s[3]*s[9]  - s[8]*s[1]*s[7]   + s[8]*s[3]*s[5]
+    c[12] = -s[4]*s[9]*s[14]  + s[4]*s[10]*s[13] + s[8]*s[5]*s[14] - s[8]*s[6]*s[13] - s[12]*s[5]*s[10] + s[12]*s[6]*s[9]
+    c[13] =  s[0]*s[9]*s[14]  - s[0]*s[10]*s[13] - s[8]*s[1]*s[14] + s[8]*s[2]*s[13] + s[12]*s[1]*s[10] - s[12]*s[2]*s[9]
+    c[14] = -s[0]*s[5]*s[14]  + s[0]*s[6]*s[13]  + s[4]*s[1]*s[14] - s[4]*s[2]*s[13] - s[12]*s[1]*s[6]  + s[12]*s[2]*s[5]
+    c[15] =  s[0]*s[5]*s[10]  - s[0]*s[6]*s[9]   - s[4]*s[1]*s[10] + s[4]*s[2]*s[9]  + s[8]*s[1]*s[6]   - s[8]*s[2]*s[5]
+    F32 det = s[0] * c[0] + s[1] * c[4] + s[2] * c[8] + s[3] * c[12]
+    if (det == 0.0f) return 0
+    det = 1.0f / det
+    for (U32 i = 0; i < 16; i++) result.values[i] = c[i] * det
+    return 1
+}
+
+static Matrix orthoWith(F32 left, F32 right, F32 bottom, F32 top, F32 zScale, F32 zOffset) {
+    Matrix m
+    m.values[M00] = 2.0f / (right - left)
+    m.values[M11] = 2.0f / (top - bottom)
+    m.values[M22] = zScale
+    m.values[M30] = -(right + left) / (right - left)
+    m.values[M31] = -(top + bottom) / (top - bottom)
+    m.values[M32] = zOffset
+    return m
+}
+
+Matrix Matrix.ortho(F32 left, F32 right, F32 bottom, F32 top, F32 near, F32 far) {
+    return orthoWith(left, right, bottom, top, -2.0f / (far - near), -(far + near) / (far - near))
+}
+
+Matrix Matrix.orthoVk(F32 left, F32 right, F32 bottom, F32 top, F32 near, F32 far) {
+    return orthoWith(left, right, bottom, top, -1.0f / (far - near), -near / (far - near))
+}
+
+Matrix Matrix.perspective(F32 width, F32 height, F32 fov, F32 near, F32 far) {
+    Matrix m
+    F32 yScale = 1.0f / tanf(Math.rad(fov / 2.0f))
+    F32 length = far - near
+    m.values[M00] = yScale / (width / height)
+    m.values[M11] = yScale
+    m.values[M22] = -((far + near) / length)
+    m.values[M23] = -1.0f
+    m.values[M32] = -((2.0f * near * far) / length)
+    m.values[M33] = 0.0f
+    return m
+}
+
+Matrix Matrix.lookAt(Vector3f eye, Vector3f center, Vector3f up) {
+    Vector3f f = center - eye
+    f.normalize()
+    Vector3f s = f.cross(up)
+    s.normalize()
+    Vector3f u = s.cross(f)
+    Matrix m
+    m.values[M00] = s.x
+    m.values[M01] = u.x
+    m.values[M02] = -f.x
+    m.values[M10] = s.y
+    m.values[M11] = u.y
+    m.values[M12] = -f.y
+    m.values[M20] = s.z
+    m.values[M21] = u.z
+    m.values[M22] = -f.z
+    m.values[M30] = -s.dot(eye)
+    m.values[M31] = -u.dot(eye)
+    m.values[M32] = f.dot(eye)
+    return m
+}

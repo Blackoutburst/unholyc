@@ -1,0 +1,30 @@
+#include <math.h>
+
+#define UHC_PI 3.141592653589793
+
+/// Scalar helpers
+namespace Math {
+    /// Degrees to radians
+    F32 rad(F32 degrees) { return degrees * (F32)(UHC_PI / 180.0) }
+    /// Radians to degrees
+    F32 deg(F32 radians) { return radians * (F32)(180.0 / UHC_PI) }
+
+    /// -1, 0 or 1
+    template<typename T>
+    T sign(T v) { return v > 0 ? (T)1 : v < 0 ? (T)-1 : (T)0 }
+
+    template<typename T>
+    T clamp(T v, T lo, T hi) { return v < lo ? lo : v > hi ? hi : v }
+
+    template<typename T>
+    T min(T a, T b) { return a < b ? a : b }
+
+    template<typename T>
+    T max(T a, T b) { return a > b ? a : b }
+
+    template<typename T>
+    T abs(T v) { return v < 0 ? -v : v }
+
+    /// a + (b - a) * t
+    F32 lerp(F32 a, F32 b, F32 t) { return a + (b - a) * t }
+}

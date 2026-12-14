@@ -1,7 +1,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <uhcstd.uhh>
-#include <lambda.uhh>
 
 // Test: trailing-lambda edge cases
 // - lambda parameter on a non-template function
@@ -39,7 +38,7 @@ I32 helperTotal = 0
 U0 helper(I32 n) { helperTotal += n }
 
 I32 sumInto(Counter c, List<I32> nums) {
-    forEach(nums) { (n) ->
+    nums.forEach() { (n) ->
         Counter.bump(c)
         c.value += n
     }
@@ -86,8 +85,8 @@ I32 main() {
 
     // --- struct parameter modified inside the body ---
     List<I32> list
-    List.add(list, 4)
-    List.add(list, 5)
+    list.push(4)
+    list.push(5)
     Counter c
     c.value = 0
     I32 r = sumInto(c, list)
@@ -98,9 +97,9 @@ I32 main() {
 
     // --- HashMap.forEach ---
     HashMap<I32, I32> m
-    HashMap.put(m, 1, 10)
+    m.put(1, 10)
     I32 hv = 0
-    HashMap.forEach(m) { (k, v) ->
+    m.forEach() { (k, v) ->
         hv += k + v
     }
     if (hv != 11) {
@@ -112,10 +111,10 @@ I32 main() {
     List<Color> colors
     Color col
     col.r = 7
-    List.add(colors, col)
+    colors.push(col)
     char buf[64]
     buf[0] = 0
-    forEach(colors) { (x) ->
+    colors.forEach() { (x) ->
         snprintf(buf, 64, "%T", x)
     }
     if (strcmp(buf, "Color{r: 7}") != 0) {

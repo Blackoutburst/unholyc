@@ -1,0 +1,102 @@
+/// File on disk, opened with a C stdio mode ("rb", "wb", "ab", ...). Closed with the
+/// object; not copyable. A failed open gives a File whose isOpen() is 0.
+class File {
+    FILE* handle = nullptr
+
+    constructor(String path, const I8* mode = "rb")
+    destructor() { close() }
+
+    U8 isOpen()
+    U0 close()
+    /// Size in bytes, -1 when not open
+    I64 size()
+    /// Whole file as text (from the start); empty on failure
+    String read()
+    /// Whole file as malloc'd bytes, caller frees; *outSize gets the length.
+    /// nullptr on failure; an empty file gives a valid 1-byte buffer.
+    U8* readBytes(U64* outSize = nullptr)
+    /// 1 on success
+    U8 write(String text)
+    U8 writeBytes(const U0* bytes, U64 n)
+    /// Write buffered data to the OS
+    U0 flush()
+
+    object {
+        /// Read a whole text file
+        String readText(String path) {
+            File f = File(path, "rb")
+            return f.read()
+        }
+
+        /// Create or overwrite a file with text; 1 on success
+        U8 writeText(String path, String text) {
+            File f = File(path, "wb")
+            return f.isOpen() && f.write(text)
+        }
+
+        U8 exists(String path) {
+            FILE* f = fopen(path.cstr(), "rb")
+            if (!f) return 0
+            fclose(f)
+            return 1
+        }
+
+        /// 1 if the file was deleted
+        U8 remove(String path) { return ::remove(path.cstr()) == 0 }
+    }
+}
+
+File.constructor(String path, const I8* mode) {
+    handle = fopen(path.cstr(), mode)
+}
+
+U8 File.isOpen() { return handle != nullptr }
+
+U0 File.close() {
+    if (handle) fclose(handle)
+    handle = nullptr
+}
+
+U0 File.flush() { if (handle) fflush(handle) }
+
+I64 File.size() {
+    if (!handle) return -1
+    I64 at = ftell(handle)
+    fseek(handle, 0, SEEK_END)
+    I64 n = ftell(handle)
+    fseek(handle, at, SEEK_SET)
+    return n
+}
+
+String File.read() {
+    U64 n = 0
+    U8* bytes = readBytes(&n)
+    if (!bytes) return String()
+    String s = String((const I8*)bytes, n)
+    free(bytes)
+    return s
+}
+
+U8* File.readBytes(U64* outSize) {
+    if (outSize) *outSize = 0
+    I64 n = size()
+    if (n < 0) return nullptr
+    U8* bytes = (U8*)malloc(n > 0 ? (U64)n : 1)
+    if (!bytes) return nullptr
+    rewind(handle)
+    if (fread(bytes, 1, (U64)n, handle) != (U64)n) {
+        free(bytes)
+        return nullptr
+    }
+    if (outSize) *outSize = (U64)n
+    return bytes
+}
+
+U8 File.write(String text) {
+    return writeBytes(text.cstr(), text.length)
+}
+
+U8 File.writeBytes(const U0* bytes, U64 n) {
+    if (!handle) return 0
+    return fwrite(bytes, 1, n, handle) == n
+}

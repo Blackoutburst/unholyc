@@ -1,0 +1,5 @@
+#pragma once
+// UnholyC standard library: logging and files.
+#include "uhcstd.uhh"
+#include "uhc/io/log.uhc"
+#include "uhc/io/file.uhc"

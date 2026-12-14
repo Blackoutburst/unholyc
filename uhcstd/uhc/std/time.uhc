@@ -1,0 +1,42 @@
+#if defined(_WIN32) || defined(_WIN64)
+    #include <winsock2.h>
+    #include <windows.h>
+#else
+    #include <time.h>
+    #include <unistd.h>
+#endif
+
+/// Sleeping and a monotonic clock
+namespace Time {
+    /// Sleep for ms milliseconds
+    U0 sleep(U64 ms) {
+#if defined(_WIN32) || defined(_WIN64)
+        Sleep((DWORD)ms)
+#else
+        struct timespec ts
+        ts.tv_sec = (time_t)(ms / 1000)
+        ts.tv_nsec = (long)((ms % 1000) * 1000000)
+        nanosleep(&ts, nullptr)
+#endif
+    }
+
+    /// Monotonic clock in milliseconds; subtract two calls to measure time
+    U64 millis() {
+        return nanos() / 1000000ULL
+    }
+
+    /// Monotonic clock in nanoseconds
+    U64 nanos() {
+#if defined(_WIN32) || defined(_WIN64)
+        LARGE_INTEGER freq
+        LARGE_INTEGER counter
+        QueryPerformanceFrequency(&freq)
+        QueryPerformanceCounter(&counter)
+        return (U64)((F64)counter.QuadPart * 1e9 / (F64)freq.QuadPart)
+#else
+        struct timespec ts
+        clock_gettime(CLOCK_MONOTONIC, &ts)
+        return (U64)ts.tv_sec * 1000000000ULL + (U64)ts.tv_nsec
+#endif
+    }
+}

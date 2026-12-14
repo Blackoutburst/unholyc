@@ -1,4 +1,5 @@
 #include <uhcio.uhh>
+#include <uhcstd.uhh>
 
 namespace Calc {
     U0 applyTwice(I32 x, lambda block(I32) -> U0) {
@@ -30,6 +31,21 @@ namespace Calc {
 
         repeat(3) { (i) ->
             Log.msg("hello #%d", i + 1)
+        }
+
+        // The body captures by reference: it can update locals
+        I32 total = 0
+        forEach(nums, 5) { (n) ->
+            total += n
+        }
+        Log.info("total = %d", total)
+
+        // Stdlib List methods take trailing lambdas too
+        List<I32> list
+        list.push(3).push(1).push(4).push(1).push(5)
+        List<I32> odd = list.filter() { (n) -> return n % 2 == 1 }
+        odd.forEach() { (n) ->
+            Log.msg("  odd: %d", n)
         }
     }
 }

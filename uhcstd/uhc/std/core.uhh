@@ -1,0 +1,49 @@
+#pragma once
+// Hand-written header shared by the whole stdlib: the few things that must exist
+// before any class is defined. No C++ standard library, only C headers.
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/// Tag for the stdlib's placement new, so containers need no <new>
+struct UhcPlace {}
+
+inline U0* operator new(size_t, U0* p, UhcPlace) noexcept { return p }
+inline U0 operator delete(U0*, U0*, UhcPlace) noexcept {}
+
+/// Print a message to stderr and abort the program
+/// @param what Reason shown before aborting
+[[noreturn]] inline U0 uhcPanic(const I8* what) {
+    fprintf(stderr, "uhc panic: %s\n", what)
+    abort()
+}
+
+/// Mix the bits of a 64-bit value (splitmix64 finalizer)
+/// @param v Value to mix
+/// @returns Well-distributed hash
+inline U64 uhcHashMix(U64 v) {
+    v ^= v >> 30
+    v *= 0xbf58476d1ce4e5b9ULL
+    v ^= v >> 27
+    v *= 0x94d049bb133111ebULL
+    v ^= v >> 31
+    return v
+}
+
+/// Hash of a value, used by HashMap for its keys. Integers and pointers are built in;
+/// a type with a `U64 hash()` method works too (String has one).
+inline U64 uhcHash(I8 v)  { return uhcHashMix((U64)v) }
+inline U64 uhcHash(U8 v)  { return uhcHashMix((U64)v) }
+inline U64 uhcHash(I16 v) { return uhcHashMix((U64)v) }
+inline U64 uhcHash(U16 v) { return uhcHashMix((U64)v) }
+inline U64 uhcHash(I32 v) { return uhcHashMix((U64)v) }
+inline U64 uhcHash(U32 v) { return uhcHashMix((U64)v) }
+inline U64 uhcHash(I64 v) { return uhcHashMix((U64)v) }
+inline U64 uhcHash(U64 v) { return uhcHashMix(v) }
+inline U64 uhcHash(long v) { return uhcHashMix((U64)v) }
+inline U64 uhcHash(unsigned long v) { return uhcHashMix((U64)v) }
+template<typename T> inline U64 uhcHash(T* p) { return uhcHashMix((U64)(uintptr_t)p) }
+template<typename T> inline auto uhcHash(const T& v) -> decltype(((T&)v).hash()) { return ((T&)v).hash() }

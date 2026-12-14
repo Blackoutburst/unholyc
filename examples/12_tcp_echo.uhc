@@ -1,50 +1,58 @@
-#include <stdio.h>
 #include <string.h>
 #include <uhcio.uhh>
 #include <uhcnet.uhh>
 
-#define PORT 9999
-#define MSG  "Hello from client!\n"
+// Echo server and client in one process: the server answers one client on a
+// thread, then the program exits.
+// For a long-running server, call server.listen(handler) instead of accept():
+// every client then runs handler(client) on its own thread until server.stop().
 
-U0 onClient(TcpClient client) {
+#define PORT 9999
+#define MSG  "Hello from client!"
+
+U0* serverThread(U0* arg) {
+    TcpServer* server = (TcpServer*)arg
+
+    TcpClient client = server->accept()
+    if (!client.isConnected()) {
+        Log.error("server: accept failed")
+        return nullptr
+    }
+
     I8 buf[256]
     memset(buf, 0, 256)
-
-    if (TcpServer.readAll(client, buf, (U32)strlen(MSG))) {
+    if (client.readAll(buf, strlen(MSG))) {
         Log.info("server received: %s", buf)
-        TcpServer.write(client, buf, (U32)strlen(MSG))
+        client.write(buf, strlen(MSG))
     }
-}
-
-U0* serverThread(U0* unused_arg) {
-    TcpServer server = TcpServer.create(PORT, 4)
-    Log.info("server listening on port %d", PORT)
-    TcpServer.listen(server, onClient)
-    TcpServer.destroy(server)
-    return NULL
+    return nullptr // client is closed when it goes out of scope
 }
 
 I32 main() {
-    Thread srv = Thread.start(serverThread, NULL)
+    // Bound and listening before the client connects: no sleep needed
+    TcpServer server = TcpServer(PORT, 4)
+    if (!server.isOpen()) {
+        Log.error("cannot listen on port %d", PORT)
+        return 1
+    }
+    Log.info("server listening on port %d", PORT)
+    Thread srv = Thread(serverThread, &server)
 
-#if defined(_WIN32) || defined(_WIN64)
-    Sleep(500)
-#else
-    usleep(500000)
-#endif
-
-    TcpClient client = TcpClient.create("127.0.0.1", PORT)
+    TcpClient client = TcpClient("127.0.0.1", PORT)
+    if (!client.isConnected()) {
+        Log.error("client: connect failed")
+        return 1
+    }
     Log.info("client connected")
 
-    TcpClient.write(client, MSG, (U32)strlen(MSG))
+    client.write(MSG)
 
     I8 reply[256]
     memset(reply, 0, 256)
-    TcpClient.readAll(client, reply, (U32)strlen(MSG))
+    client.readAll(reply, strlen(MSG))
     Log.info("client received echo: %s", reply)
 
-    TcpClient.destroy(client)
-    Thread.join(srv)
-
+    client.close()
+    srv.join()
     return 0
 }

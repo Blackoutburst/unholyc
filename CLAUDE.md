@@ -4,8 +4,8 @@ A custom programming language that transpiles to C++. The transpiler is a single
 
 ## File Extensions
 
-- `.uhc` — source files. A project with no `.uhh` is **headerless**: its headers are generated (see "Headerless Projects")
-- `.uhh` — legacy header files, still used by uhcstd / graphics until their rewrite. Do not add `.uhh` to headerless projects
+- `.uhc` — source files. Headers are **optional, per file**: a `.uhc` without a `.uhh` twin gets generated headers (see "Headers")
+- `.uhh` — hand-written header. `foo.uhh` beside `foo.uhc` is foo's public header; a `.uhh` with no twin is a facade (e.g. the stdlib's `uhcstd.uhh`). Add one only when a hand-written API is wanted (C++ consumers, library boundary)
 - **Never** search for or create `.c`, `.h`, `.cpp`, `.hpp` files for UHC code
 - Transpiler outputs `.cc` / `.hh` files (do not edit these)
 
@@ -15,16 +15,18 @@ A custom programming language that transpiles to C++. The transpiler is a single
 transpiler.cpp       Transpiler (~2750 lines, C++17)
 lexer.hpp            UnholyC lexer + UHC->C++ type table, shared by transpiler.cpp and lsp.cpp
 lsp.cpp              Language server (`unholyc --lsp`), compiled into the same binary
-uhcstd/              Standard library (io, math, network, std)
+uhcstd/              Standard library: facades uhcstd/uhcio/uhcmath/uhcnet/lambda.uhh,
+                     sources in uhc/{std,io,math,net}/*.uhc (headerless), uhc/std/core.uhh
 graphics/            Vulkan-based graphics library
 examples/            Runnable examples covering language + stdlib features
-docgen/              Node.js doc generator for uhclang.org
+docgen/              Node.js doc generator for uhclang.org: reads the stdlib .uhc/.uhh (classes,
+                     namespaces, /// docs); `node docgen/index.js [config] [--out dir] [--nav file]`
 editor/              Editor integrations: litexl/ plugins, vscode/ extension, language-server.md
 dist/                Build output — do not edit manually
   bin/               Transpiler binary (unholyc.exe / unholyc)
   include/           Compiled headers (.hh)
   lib/               Compiled libs (libuhc.a, libuhcgraphics.a)
-  share/unholyc/src/ stdlib .uhh sources, read by the language server
+  share/unholyc/src/ stdlib .uhh/.uhc sources (tree kept), read by the language server
 state-machine/       Ignore (experimental, not in active use)
 ```
 
@@ -102,7 +104,25 @@ class List<T> {                       // template<typename T> class List
 - Default constructor: a class with no `constructor` gets one when it has an `init` or a `destructor`; a plain-data class stays an aggregate (`Rgb c = {1, 2, 3}`). A class whose constructors all take arguments gets `Name() = default` (or one calling `init`), so `Name x` works without writing `constructor()`; opt out with `constructor() = delete`.
 - Out-of-line (non-template classes): declare in `.uhh`, define in `.uhc` as `Name.constructor(...) { }`, `Name.destructor() { }`, `U0 Name.method(...) { }`. `this.x` shorthand only works on in-class constructors. Template classes keep every body in the `.uhh`.
 - Trailing lambdas work on methods: `l.each() { (v) -> ... }`.
-- Not supported: inheritance, nested classes, constructor delegation.
+- `#if` / `#ifdef` between members works (platform handles, e.g. `uhc/std/mutex.uhc`): the generated move constructor / assignment wrap those fields in the same conditions. Covered by `test/transpiler/class_ifdef`.
+- Inheritance, including from C++ classes (covered by `test/transpiler/inherit`):
+
+```
+class Menu : eng.Scene {                       // → class Menu : public eng::Scene; several: `: A, B<T>`
+    constructor() : super("menu")              // initializer list; `super` = first base, `: A(x), B()` for others
+    override U0 update(F32 dt) { super.update(dt) }   // → ... override; super.f → eng::Scene::f
+    open I32 score() { return 0 }              // → virtual
+    abstract U0 tick()                         // → virtual void tick() = 0
+    open destructor() { }                      // → virtual ~Menu()
+}
+```
+
+  - `override` / `open` / `abstract` are contextual (a member can still be named `open`). A class with `open`/`abstract` members gets a virtual destructor (`= default` when none is written).
+  - `super` also works in out-of-line definitions (`U0 Menu.update(F32 dt) { super.update(dt) }`); bases are recorded across files (`g_classBases`).
+  - A derived class gets no generated default constructor and no generated move members (with a destructor, copying is deleted unless there is a copy constructor).
+  - Headerless: bases are hard dependencies in `types.hh`. Paired: the source must `#include` its `.uhh` (as in C++); the generated `.hh` starts with `#pragma once`, since `fwd.hh` includes it back.
+  - Static members of a C++ class are not known to UHC: write `eng.Scene::count`, not `eng.Scene.count`.
+- Not supported: nested classes, constructor delegation.
 
 ### `lambda` Keyword
 
@@ -128,7 +148,7 @@ forEach(nums, 5) { (n) ->
 }
 ```
 
-Works anywhere inside a function body — for top-level functions, namespace-scoped functions (`HashMap.forEach(m) { (k, v) -> ... }`), and cross-file. The transpiler pre-scans `.uhh` source headers and compiled `.hh` headers to register lambda-accepting functions before transpiling call sites.
+Works anywhere inside a function body — for top-level functions, methods (`list.forEach() { (v) -> ... }`), namespace-scoped functions, cross-file, inside another call's arguments (`f(x, l.any() { (v) -> return v > 1 })`, covered by `test/transpiler/lambda_nested`) and inside another trailing lambda's body. The transpiler pre-scans `.uhh` source headers and compiled `.hh` headers to register lambda-accepting functions before transpiling call sites.
 
 Every trailing lambda is emitted in place as an inline C++ lambda capturing by reference (`[&](auto n) { ... }`). The body can therefore read and modify any local or parameter of the enclosing function, whatever its type, and call anything visible at the call site. This is safe because the callee only invokes the block synchronously.
 
@@ -177,16 +197,21 @@ unused I32 y = someValue
 
 - Semicolons are **optional** — the transpiler inserts them automatically
 - A statement continues onto the next line when that line starts with a binary operator (`+ - / % & | ^ < > = , ? :`, `!=`) or `.`; a line starting with `*` or `(` begins a new statement
-- Brace placement is free: K&R, Allman (`{` on its own line) and GNU-indented braces all work, for headers, control flow, initializers (`Foo f =` ⏎ `{ .a = 1 }`) and trailing lambdas. A `{` opening a line attaches to the previous line when that line ends with an identifier or `)`; after a literal, `]`, `++` or `}` it opens a plain scope block. Inside a function body, a `{` line after `f(...)` is a trailing lambda only when `f` takes a `lambda` parameter (names from every scanned file, `g_lambdaCallees`, plus the current file); after any other call it opens a plain scope block, no `;` needed. Covered by `test/transpiler/brace_styles`
+- Brace placement is free: K&R, Allman (`{` on its own line) and GNU-indented braces all work, for headers, control flow, initializers (`Foo f =` ⏎ `{ .a = 1 }`) and trailing lambdas. A `{` opening a line attaches to the previous line when that line ends with an identifier or `)`; after a literal, `]`, `++` or `}` it opens a plain scope block, as does a `{` right after a function body's `{`. Inside a function body, a `{` line after `f(...)` is a trailing lambda only when `f` takes a `lambda` parameter (names from every scanned file, `g_lambdaCallees`, plus the current file); after any other call it opens a plain scope block, no `;` needed. Covered by `test/transpiler/brace_styles`
 - `Ns.name` becomes `Ns::name`; a further `.` stays a member access (`Config.current.width`) unless `name` is itself a namespace
 - `++` / `--` (post-increment/decrement) work as statements
 - Full C/C++ interop — `#include` of C headers is allowed
 - Cross-platform conditionals: `#if defined(_WIN32)` / `#if defined(__linux__)`
 - Templates supported: `template<typename T>` (template-within-template method calls not supported)
 
-## Headerless Projects
+## Headers
 
-When the input directory holds no `.uhh`, `runHeaderless()` (namespace `hl` in `transpiler.cpp`) splits every `.uhc` (after semicolon injection + class lowering) into layers whose include graph has no cycles:
+Headers are optional, per file (`main()` in `transpiler.cpp` sorts the files):
+
+- `foo.uhc` + `foo.uhh` → **paired**: both transpiled as written (`foo.cc`, `foo.hh`). `foo.hh` gets `#include "__uhc/fwd.hh"` first (generated types are visible as forward declarations); `foo.cc` gets the generated `X.hh` of every headerless file whose names it uses.
+- `.uhh` without a twin → **facade**. `#include "x.uhc"` in any `.uhh`/legacy `.uhc` is rewritten to x's generated `x.hh`, so a facade re-exports generated headers to C++ / other projects.
+- Every hand-written `.uhh` that includes no `.uhc` is included by `__uhc/fwd.hh` after the forward declarations, so headerless files use it without `#include` (explicit `#include` of any project `.uhc`/`.uhh` from a headerless file is dropped). A hand-written header must not hold a generated type by value.
+- Every other `.uhc` is **headerless**: `runHeaderless()` (namespace `hl`) splits it (after semicolon injection + class lowering) into layers whose include graph has no cycles:
 
 ```
 __uhc/fwd.hh      top-of-file #include/#define/#if of every file, forward decls of all types, enums, typedefs/usings
@@ -205,7 +230,9 @@ X.cc              X.hh + X's ordinary definitions
 - Generated files are only rewritten when their content changes, so make/-MD skip unchanged code.
 - C++ code includes `X.hh` to use anything from `X.uhc`.
 - `--overlay <file> <buffer>` reads `<buffer>` in place of `<file>` (the language server checks unsaved edits with a whole-project transpile).
-- Covered by `test/transpiler/headerless` (and every single-file test, which is headerless too).
+- A top-of-file `#if` block that contains declarations keeps its condition (it is not shared).
+- Template default arguments stay on the forward declaration and are stripped from the definition.
+- Covered by `test/transpiler/headerless`, `test/transpiler/mixed` (paired + facade + C++ interop), and every single-file test.
 
 ## Build System
 
@@ -271,8 +298,8 @@ Explicit `-I` / `-L` / `-luhc` flags still work and take precedence.
 
 ## Coding Patterns
 
-- Namespace-oriented design — not OOP classes
-- Keep structs flat; behavior lives in the namespace, not the struct
+- Types that own state are `class`es with methods (`s.trim()`, `list.push(x)`, `mutex.lock()`); stateless helpers live in namespaces (`Math`, `Time`, `Log`)
+- Stdlib style (follow it in new code): non-template classes declare members in the class and define them out of line (`U0 String.concat(...) { }`) so they compile into `libuhc.a`; templates keep bodies in the class. No C++ standard library (no `std::`, no `<new>`): C headers only, placement new via `new (p, UhcPlace{}) T(...)`, errors via `uhcPanic()`, hashing via `uhcHash()` (all in `uhc/std/core.uhh`). Destructors must accept an all-zero object (moved-from), e.g. guard OS handles with an `open`/`ready` flag
 - Avoid creating new files unless necessary; prefer extending existing `.uhc` files
-- Headers (`.uhh`) declare the public API; implementations go in `.uhc`
+- `.uhh` only where a hand-written API is wanted; otherwise headerless
 - Use `String` for text data (file paths, names, IPs, identifiers); use `I8*`/`U8*` only for binary buffers or variadic format strings (`const I8* fmt, ...` required by `va_list`)

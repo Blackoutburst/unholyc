@@ -11,42 +11,39 @@ I32 main() {
     Log.info("greeting: %T", greeting)
 
     // Length and empty check
-    Log.info("length: %llu", String.length(greeting))
-    Log.info("isEmpty: %d", String.isEmpty(""))
+    Log.info("length: %llu", greeting.length)
+    Log.info("isEmpty: %d", String("").isEmpty())
 
     // Queries
-    Log.info("contains 'World': %d", String.contains(greeting, "World"))
-    Log.info("startsWith 'Hello': %d", String.startsWith(greeting, "Hello"))
-    Log.info("endsWith '!': %d", String.endsWith(greeting, "!"))
-    Log.info("indexOf 'World': %lld", String.indexOf(greeting, "World"))
+    Log.info("contains 'World': %d", greeting.contains("World"))
+    Log.info("startsWith 'Hello': %d", greeting.startsWith("Hello"))
+    Log.info("endsWith '!': %d", greeting.endsWith("!"))
+    Log.info("indexOf 'World': %lld", greeting.indexOf("World"))
+    Log.info("charAt(0): %c  equals: %d", greeting.charAt(0), greeting == "Hello, World!")
 
-    // Transforms
-    String upper = String.toUpperCase(greeting)
-    String lower = String.toLowerCase(greeting)
-    Log.info("upper: %T", upper)
-    Log.info("lower: %T", lower)
+    // Transforms return a new String
+    Log.info("upper: %T", greeting.toUpperCase())
+    Log.info("lower: %T", greeting.toLowerCase())
 
     String padded = "   trim me   "
-    Log.info("trimmed: '%T'", String.trim(padded))
+    Log.info("trimmed: '%T'", padded.trim())
 
-    String replaced = String.replace(greeting, "World", "UnholyC")
-    Log.info("replaced: %T", replaced)
+    Log.info("replaced: %T", greeting.replace("World", "UnholyC"))
 
-    // Substring
-    String sub = String.substring(greeting, 7, 12)
-    Log.info("substring(7,12): %T", sub)
+    // Substring [begin, end)
+    Log.info("substring(7, 12): %T", greeting.substring(7, 12))
 
     // Repeat and reverse
-    String bang = String.repeat("na", 4)
-    Log.info("repeat: %T", bang)
-    String rev = String.reverse("stressed")
-    Log.info("reverse: %T", rev)
+    String na = "na"
+    Log.info("repeat: %T", na.repeat(4))
+    String stressed = "stressed"
+    Log.info("reverse: %T", stressed.reverse())
 
-    // Number conversions
-    String n = String.fromI32(42)
-    String f = String.fromF64(3.14)
-    Log.info("fromI32: %T  fromF64: %T", n, f)
-    Log.info("toI32: %d  toF64: %f", String.toI32(n), String.toF64(f))
+    // Number conversions: + appends numbers, toI32 / toF64 parse
+    String n = String("") + 42
+    String f = String("") + 3.14
+    Log.info("from I32: %T  from F64: %T", n, f)
+    Log.info("toI32: %d  toF64: %f", n.toI32(), f.toF64())
 
     // Format
     String msg = String.format("x=%d y=%.2f", 10, 3.14)
@@ -54,14 +51,21 @@ I32 main() {
 
     // Split and join
     String csv = "one,two,three,four"
-    List<String> parts = String.split(csv, ",")
-    Log.info("split size: %llu", List.size(parts))
+    List<String> parts = csv.split(",")
+    Log.info("split size: %llu", parts.size())
     Log.info("parts[1]: %T", parts[1])
 
     String joined = String.join(parts, " | ")
     Log.info("joined: %T", joined)
 
-    // Literal + String concat (transpiler rewrite)
+    // In-place edits
+    String built = "count:"
+    built += " "
+    built += 3
+    built.concat(" items")
+    Log.info("built: %T", built)
+
+    // Literal + String concat
     String name = "UnholyC"
     String welcome = "Welcome to " + name + "!"
     Log.info("%T", welcome)

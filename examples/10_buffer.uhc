@@ -1,33 +1,25 @@
-#include <stdlib.h>
 #include <uhcio.uhh>
 #include <uhcstd.uhh>
 
 I32 main() {
-    U32 capacity = 64
-    U8* raw = (U8*)malloc(capacity)
+    Buffer buf = Buffer(64) // 64 zeroed bytes, freed with buf
+    buf.setOrder(UHC_BIG_ENDIAN)
 
-    Buffer buf
-    buf.handle = raw
-    buf.cursor = 0
+    buf.putU8(0xAB)
+    buf.putI16(-1000)
+    buf.putU32(123456789)
+    buf.putF32(3.14f)
+    buf.putI64(-9000000000000LL)
 
-    Buffer.setOrder(buf, UHC_BIG_ENDIAN)
+    Log.info("wrote %llu bytes, %llu remaining", buf.cursor, buf.remaining())
 
-    Buffer.putU8(buf,  0xAB)
-    Buffer.putI16(buf, -1000)
-    Buffer.putU32(buf, 123456789)
-    Buffer.putF32(buf, 3.14f)
-    Buffer.putI64(buf, -9000000000000LL)
+    buf.reset()
 
-    Log.info("wrote %u bytes", buf.cursor)
-
-    Buffer.reset(buf)
-    Buffer.setOrder(buf, UHC_BIG_ENDIAN)
-
-    U8  v_u8  = Buffer.getU8(buf)
-    I16 v_i16 = Buffer.getI16(buf)
-    U32 v_u32 = Buffer.getU32(buf)
-    F32 v_f32 = Buffer.getF32(buf)
-    I64 v_i64 = Buffer.getI64(buf)
+    U8  v_u8  = buf.getU8()
+    I16 v_i16 = buf.getI16()
+    U32 v_u32 = buf.getU32()
+    F32 v_f32 = buf.getF32()
+    I64 v_i64 = buf.getI64()
 
     Log.info("U8  = %u",   v_u8)
     Log.info("I16 = %d",   v_i16)
@@ -35,18 +27,18 @@ I32 main() {
     Log.info("F32 = %f",   v_f32)
     Log.info("I64 = %lld", v_i64)
 
-    Buffer le
-    U8* raw2 = (U8*)malloc(capacity)
-    le.handle = raw2
-    le.cursor = 0
-    Buffer.setOrder(le, UHC_LITTLE_ENDIAN)
+    // Same value, both byte orders
+    Buffer le = Buffer(4)
+    le.putU32(0xDEADBEEF) // little-endian is the default
+    Log.info("LE bytes: %02X %02X %02X %02X", le.data[0], le.data[1], le.data[2], le.data[3])
+    le.reset()
+    Log.info("LE U32 = 0x%X", le.getU32())
 
-    Buffer.putU32(le, 0xDEADBEEF)
-    Buffer.reset(le)
-    Buffer.setOrder(le, UHC_LITTLE_ENDIAN)
-    Log.info("LE U32 = 0x%X", Buffer.getU32(le))
+    // Wrap memory you own (not freed by the Buffer)
+    U8 raw[4] = { 0xDE, 0xAD, 0xBE, 0xEF }
+    Buffer view = Buffer.wrap(raw, 4)
+    view.setOrder(UHC_BIG_ENDIAN)
+    Log.info("BE view U32 = 0x%X", view.getU32())
 
-    free(raw)
-    free(raw2)
     return 0
 }

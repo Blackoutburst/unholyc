@@ -17,7 +17,7 @@ namespace Vec3 {
 }
 
 namespace Hit {
-    self { I32 ray; I32 raw; VectorF pos }
+    self { I32 ray; I32 raw; Vector4f pos }
 }
 
 namespace Config {
@@ -35,7 +35,7 @@ namespace Player {
 
 I32 sumList(List<I32> nums) {
     I32 s = 0
-    for (U64 i = 0; i < List.size(nums); i++) { s += List.get(nums, i) }
+    for (U64 i = 0; i < nums.size(); i++) { s += nums[i] }
     return s
 }
 
@@ -106,7 +106,7 @@ I32 main() {
     h.pos.y = 2.0f
     h.pos.z = 3.0f
     h.pos.w = 4.0f
-    VectorF sw = h.pos.xy
+    Vector4f sw = h.pos.xy
     if (sw.x != 1.0f || sw.y != 2.0f || sw.z != 0.0f || sw.w != 0.0f) {
         printf("FAIL: h.pos.xy got %f %f %f %f\n", sw.x, sw.y, sw.z, sw.w)
         return 1
@@ -121,8 +121,8 @@ I32 main() {
 
     // --- List<I32> / std::vector<Ns> parameters ---
     List<I32> nums
-    List.add(nums, 2)
-    List.add(nums, 3)
+    nums.push(2)
+    nums.push(3)
     if (sumList(nums) != 5) {
         printf("FAIL: sumList expected 5, got %d\n", sumList(nums))
         return 1

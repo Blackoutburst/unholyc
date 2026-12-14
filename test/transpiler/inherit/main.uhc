@@ -1,0 +1,87 @@
+#include "engine.hpp"
+
+// UHC scene deriving from a C++ engine class
+class Menu : eng.Scene {
+    I32 updates = 0
+    constructor() : super("menu")
+    override U0 update(F32 dt) {
+        super.update(dt)            // eng::Scene::update
+        updates++
+        frame++                     // protected member of the C++ base
+    }
+    override I32 draw() const { return 1 }
+}
+
+class Level : public eng.Scene, eng.Component<I32> {
+    I32 id = 0
+    constructor(I32 id) : super("level"), id(id) { value = id * 10 }
+    override U0 load() {
+        super.load()
+        id += 1000
+    }
+    override I32 draw() const { return 2 }
+    override I32 get() const { return value + 1 }
+}
+
+// template class inheriting a template base
+class Boxed<T> : eng.Component<T> {
+    constructor(T v) { this.value = v }
+    override T get() const { return this.value * 2 }
+}
+
+I32 failures = 0
+U0 check(U8 ok, const I8* what) {
+    if (!ok) { printf("FAIL: %s\n", what); failures++ }
+}
+
+I32 sumAreas(Shape** shapes, I32 n) {
+    F64 total = 0
+    for (I32 i = 0; i < n; i++) total += shapes[i]->area()
+    return (I32)total
+}
+
+I32 main() {
+    {
+        eng.Engine engine
+        Menu menu
+        Level level = Level(7)
+        engine.add(&menu)
+        engine.add(&level)
+        engine.tick(0.5f)
+        engine.tick(0.5f)
+        check(menu.updates == 2, "override called through engine")
+        check(menu.time == 1.0f, "super.update reached the C++ base")
+        check(menu.loaded, "inherited load")
+        check(level.id == 1007, "override load + super")
+        check(level.loaded, "super.load")
+        check(engine.render() == 3, "pure virtual draw implemented")
+        check(strcmp(menu.getName(), "menu") == 0, "base constructor args")
+        eng.Component<I32>* c = &level
+        check(c->get() == 71, "second base override")
+        eng.Scene* s = &level
+        check(strcmp(s->getName(), "level") == 0, "upcast")
+    }
+    check(eng.Scene::destroyed == 2, "virtual destructor of C++ base")
+
+    Title title = Title("title")
+    eng.Scene* ts = &title
+    ts->update(1.0f)
+    check(title.shown == 1 && title.time == 2.0f, "paired header, out-of-line super")
+    check(ts->draw() == 4, "paired out-of-line override")
+
+    Boxed<I32> b = Boxed<I32>(21)
+    eng.Component<I32>* cb = &b
+    check(cb->get() == 42, "template base override")
+
+    Rect r = Rect(2, 3)
+    Square sq = Square(3)
+    Shape* shapes[2] = { &r, &sq }
+    check(sumAreas(shapes, 2) == 15, "abstract area")
+    check(strcmp(shapes[0]->kind(), "rect") == 0, "open/override kind")
+    check(strcmp(shapes[1]->kind(), "square") == 0, "out-of-line override with super")
+    check(sq.describe() == 409, "base method calling virtual")
+    check(sq.sides == 4, "constructor chain")
+
+    if (failures == 0) printf("inherit: all checks passed\n")
+    return failures
+}

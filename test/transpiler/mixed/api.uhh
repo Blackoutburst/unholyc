@@ -1,0 +1,16 @@
+#pragma once
+// Hand-written header of api.uhc: the public API, readable from C++.
+// Generated types (Shape) are visible here as forward declarations.
+
+#define API_VERSION 3
+
+typedef I32 (*Scorer)(I32)
+
+namespace Api {
+    self {
+        I32 total = 0
+    }
+    Api create()
+    U0 add(Api a, Shape* s)
+    I32 version()
+}

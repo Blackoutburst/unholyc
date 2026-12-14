@@ -1,0 +1,10 @@
+// Paired header: a C++ engine (or any C++ code) can include the generated title.hh
+#pragma once
+#include "engine.hpp"
+
+class Title : eng.Scene {
+    I32 shown = 0
+    constructor(const I8* text)
+    override U0 update(F32 dt)
+    override I32 draw() const
+}

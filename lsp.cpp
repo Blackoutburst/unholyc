@@ -11,7 +11,7 @@
 //                .uhc/.uhh lines through the #line directives
 //
 // Symbols come from every .uhc/.uhh in the workspace plus the installed stdlib:
-// its .uhh sources in <prefix>/share/unholyc/src when present, else the
+// its .uhc/.uhh sources in <prefix>/share/unholyc/src when present, else the
 // precompiled <prefix>/include/*.hh, shown with UHC types.
 //
 // The index is token-based (same Lexer as the transpiler) and heuristic: it reads
@@ -1060,7 +1060,7 @@ struct Server {
         }
         fs::path srcDir = stdlibPrefix / "share" / "unholyc" / "src";
         if (fs::is_directory(srcDir)) {
-            scanTree(srcDir, false, true, ".uhh", ".uhh");
+            scanTree(srcDir, false, true, ".uhc", ".uhh");
         } else if (fs::is_directory(stdlibPrefix / "include")) {
             // Precompiled headers only: index the C++ and show it with UHC types.
             std::error_code ec;

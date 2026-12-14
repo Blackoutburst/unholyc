@@ -1,0 +1,89 @@
+#if defined(_WIN32) || defined(_WIN64)
+    #include <winsock2.h>
+    #include <windows.h>
+#else
+    #include <pthread.h>
+#endif
+
+#if defined(_WIN32) || defined(_WIN64)
+typedef HANDLE UhcThreadHandle
+#else
+typedef pthread_t UhcThreadHandle
+#endif
+
+/// Thread entry point: receives the arg given to Thread(fn, arg)
+typedef U0* (*ThreadFn)(U0*)
+
+/// OS thread. Join it; a Thread destroyed while still joinable is detached.
+class Thread {
+    UhcThreadHandle handle
+    private U8 joinable = 0
+
+    /// Start fn(arg) on a new thread
+    constructor(ThreadFn fn, U0* arg)
+    destructor()
+
+    /// 1 if the thread started and was not joined yet
+    U8 isJoinable()
+    /// Wait for the thread to finish
+    U0 join()
+}
+
+U8 Thread.isJoinable() { return joinable }
+
+#if defined(_WIN32) || defined(_WIN64)
+struct ThreadStart {
+    ThreadFn fn
+    U0* arg
+}
+
+static DWORD WINAPI threadTrampoline(LPVOID param) {
+    ThreadStart s = *(ThreadStart*)param
+    free(param)
+    s.fn(s.arg)
+    return 0
+}
+
+Thread.constructor(ThreadFn fn, U0* arg) {
+    ThreadStart* s = (ThreadStart*)malloc(sizeof(ThreadStart))
+    if (!s) uhcPanic("Thread: out of memory")
+    s->fn = fn
+    s->arg = arg
+    handle = CreateThread(nullptr, 0, threadTrampoline, s, 0, nullptr)
+    if (!handle) {
+        free(s)
+        fprintf(stderr, "Thread: creation failed\n")
+        return
+    }
+    joinable = 1
+}
+
+Thread.destructor() {
+    if (joinable) CloseHandle(handle)
+}
+
+U0 Thread.join() {
+    if (!joinable) return
+    WaitForSingleObject(handle, INFINITE)
+    CloseHandle(handle)
+    joinable = 0
+}
+#else
+Thread.constructor(ThreadFn fn, U0* arg) {
+    if (pthread_create(&handle, nullptr, fn, arg)) {
+        fprintf(stderr, "Thread: creation failed\n")
+        return
+    }
+    joinable = 1
+}
+
+Thread.destructor() {
+    if (joinable) pthread_detach(handle)
+}
+
+U0 Thread.join() {
+    if (!joinable) return
+    pthread_join(handle, nullptr)
+    joinable = 0
+}
+#endif

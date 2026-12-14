@@ -1,0 +1,4 @@
+#pragma once
+// Facade for C++ users: re-exports generated headers.
+#include "shape.uhc"
+#include "api.uhh"

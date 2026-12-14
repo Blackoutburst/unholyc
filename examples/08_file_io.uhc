@@ -1,28 +1,32 @@
-#include <stdio.h>
-#include <stdlib.h>
 #include <uhcio.uhh>
 
+// Run from the repository root: reads its own source file.
 I32 main() {
     String path = "examples/08_file_io.uhc"
 
-    File f = File.open(path)
-    if (f.handle == NULL) {
+    File f = File(path) // opened "rb" by default, closed when f goes out of scope
+    if (!f.isOpen()) {
         Log.error("failed to open: %T", path)
         return 1
     }
 
-    Log.info("opened '%T' (%lld bytes)", path, f.size)
+    Log.info("opened '%T' (%lld bytes)", path, f.size())
 
-    String contents = File.read(f)
-    if (!String.isEmpty(contents)) {
+    String contents = f.read()
+    if (!contents.isEmpty()) {
         Log.msg("--- first 80 chars ---")
-        I32 len = (I32)f.size < 80 ? (I32)f.size : 80
-        String preview = String.substring(contents, 0, len)
-        Log.msg("%T", preview)
+        Log.msg("%T", contents.substring(0, 80))
     }
+    f.close()
 
-    File.close(f)
+    // Whole-file helpers
+    String tmp = "_08_file_io.txt"
+    File.writeText(tmp, "line one\nline two\n")
+    List<String> lines = File.readText(tmp).trimEnd().split("\n")
+    Log.info("'%T' has %llu lines, last: '%T'", tmp, lines.size(), lines.last())
+    File.remove(tmp)
+    Log.info("exists after remove: %d", File.exists(tmp))
+
     Log.info("done")
-
     return 0
 }

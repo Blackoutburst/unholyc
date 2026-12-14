@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 #include <uhcmath.hh>
+#include <string.h>
 
 using Catch::Approx;
 
@@ -14,20 +15,20 @@ TEST_CASE("Math::rad", "[math]") {
     CHECK(Math::rad(360.0f) == Approx(2.0f * (float)M_PI).epsilon(0.001));
 }
 
-TEST_CASE("Math::sign", "[math]") {
-    CHECK((int)Math::sign(-42) == -1);
-    CHECK((int)Math::sign(0)   ==  0);
-    CHECK((int)Math::sign(7)   ==  1);
+TEST_CASE("Math::deg", "[math]") {
+    CHECK(Math::deg(0.0f) == Approx(0.0f));
+    CHECK(Math::deg((float)M_PI) == Approx(180.0f).epsilon(0.0001));
+    CHECK(Math::deg(Math::rad(37.5f)) == Approx(37.5f).epsilon(0.0001));
 }
 
-TEST_CASE("Math::fsign / fsignf", "[math]") {
-    CHECK((int)Math::fsign(-1.5f)  == -1);
-    CHECK((int)Math::fsign(0.0f)   ==  0);
-    CHECK((int)Math::fsign(3.7f)   ==  1);
-
-    CHECK(Math::fsignf(-1.5f) == Approx(-1.0f));
-    CHECK(Math::fsignf(0.0f)  == Approx(0.0f));
-    CHECK(Math::fsignf(3.7f)  == Approx(1.0f));
+TEST_CASE("Math::sign", "[math]") {
+    CHECK(Math::sign(-42) == -1);
+    CHECK(Math::sign(0)   ==  0);
+    CHECK(Math::sign(7)   ==  1);
+    CHECK(Math::sign(-1.5f) == -1.0f);
+    CHECK(Math::sign(0.0f)  ==  0.0f);
+    CHECK(Math::sign(3.7f)  ==  1.0f);
+    CHECK(Math::sign(-2.0)  == -1.0);
 }
 
 TEST_CASE("Math::clamp", "[math]") {
@@ -36,258 +37,256 @@ TEST_CASE("Math::clamp", "[math]") {
     CHECK(Math::clamp(150, 0, 100) == 100);
     CHECK(Math::clamp(0,   0, 100) ==   0);
     CHECK(Math::clamp(100, 0, 100) == 100);
+
+    CHECK(Math::clamp(-0.5f, 0.0f, 1.0f) == 0.0f);
+    CHECK(Math::clamp(0.5f,  0.0f, 1.0f) == 0.5f);
+    CHECK(Math::clamp(1.8f,  0.0f, 1.0f) == 1.0f);
 }
 
-TEST_CASE("Math::fclamp / fclampf", "[math]") {
-    CHECK(Math::fclamp(-0.5f, 0.0f, 1.0f) == 0);
-    CHECK(Math::fclamp(1.8f,  0.0f, 1.0f) == 1);
+TEST_CASE("Math::min / max / abs", "[math]") {
+    CHECK(Math::min(3, 7) == 3);
+    CHECK(Math::min(-2.5f, 1.0f) == -2.5f);
+    CHECK(Math::max(3, 7) == 7);
+    CHECK(Math::max(-2.5f, 1.0f) == 1.0f);
+    CHECK(Math::abs(-9) == 9);
+    CHECK(Math::abs(9) == 9);
+    CHECK(Math::abs(-0.25f) == 0.25f);
+    CHECK(Math::abs(-5LL) == 5LL);
+}
 
-    CHECK(Math::fclampf(-0.5f, 0.0f, 1.0f) == Approx(0.0f));
-    CHECK(Math::fclampf(0.5f,  0.0f, 1.0f) == Approx(0.5f));
-    CHECK(Math::fclampf(1.8f,  0.0f, 1.0f) == Approx(1.0f));
+TEST_CASE("Math::lerp", "[math]") {
+    CHECK(Math::lerp(0.0f, 10.0f, 0.0f)  == Approx(0.0f));
+    CHECK(Math::lerp(0.0f, 10.0f, 0.5f)  == Approx(5.0f));
+    CHECK(Math::lerp(0.0f, 10.0f, 1.0f)  == Approx(10.0f));
+    CHECK(Math::lerp(2.0f, -2.0f, 0.25f) == Approx(1.0f));
+    CHECK(Math::lerp(0.0f, 10.0f, 2.0f)  == Approx(20.0f)); // not clamped
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// VectorF
+// Vector3f
 // ──────────────────────────────────────────────────────────────────────────────
 
-TEST_CASE("VectorF default init is zero", "[vectorf]") {
-    VectorF::It v;
+TEST_CASE("Vector3f default init is zero, scalar and component constructors", "[vector]") {
+    Vector3f v;
     CHECK(v.x == 0.0f);
     CHECK(v.y == 0.0f);
     CHECK(v.z == 0.0f);
-    CHECK(v.w == 0.0f);
+
+    Vector3f s(2.5f);
+    CHECK(s.x == 2.5f);
+    CHECK(s.y == 2.5f);
+    CHECK(s.z == 2.5f);
+
+    Vector3f c(1.0f, 2.0f, 3.0f);
+    CHECK(c.x == 1.0f);
+    CHECK(c.y == 2.0f);
+    CHECK(c.z == 3.0f);
 }
 
-TEST_CASE("VectorF::set / zero", "[vectorf]") {
-    VectorF::It v;
-    VectorF::set(v, 1.0f, 2.0f, 3.0f, 4.0f);
-    CHECK(v.x == 1.0f);
-    CHECK(v.y == 2.0f);
-    CHECK(v.z == 3.0f);
-    CHECK(v.w == 4.0f);
-
-    VectorF::zero(v);
-    CHECK(v.x == 0.0f);
-    CHECK(v.y == 0.0f);
-    CHECK(v.z == 0.0f);
-    CHECK(v.w == 0.0f);
+TEST_CASE("Vector3f::set returns itself", "[vector]") {
+    Vector3f v;
+    Vector3f& r = v.set(1.0f, 2.0f, 3.0f);
+    CHECK((&r == &v));
+    CHECK((v == Vector3f(1.0f, 2.0f, 3.0f)));
 }
 
-TEST_CASE("VectorF::equals", "[vectorf]") {
-    VectorF::It a, b, c;
-    VectorF::set(a, 1.0f, 2.0f, 3.0f, 4.0f);
-    VectorF::set(b, 1.0f, 2.0f, 3.0f, 4.0f);
-    VectorF::set(c, 1.0f, 2.0f, 3.0f, 5.0f);
-    CHECK(VectorF::equals(a, b));
-    CHECK_FALSE(VectorF::equals(a, c));
+TEST_CASE("Vector3f::equals", "[vector]") {
+    Vector3f a(1.0f, 2.0f, 3.0f), b(1.0f, 2.0f, 3.0f), c(1.0f, 2.0f, 4.0f);
+    CHECK(a.equals(b));
+    CHECK_FALSE(a.equals(c));
+    CHECK((a == b));
+    CHECK((a != c));
 }
 
-TEST_CASE("VectorF::length", "[vectorf]") {
-    VectorF::It v;
-    VectorF::set(v, 3.0f, 4.0f, 0.0f, 0.0f);
-    CHECK(VectorF::length(v) == Approx(5.0f));
-
-    VectorF::set(v, 1.0f, 0.0f, 0.0f, 0.0f);
-    CHECK(VectorF::length(v) == Approx(1.0f));
+TEST_CASE("Vector3f::length", "[vector]") {
+    CHECK(Vector3f(3.0f, 4.0f, 0.0f).length() == Approx(5.0f));
+    CHECK(Vector3f(1.0f, 0.0f, 0.0f).length() == Approx(1.0f));
+    CHECK(Vector3f(2.0f, 3.0f, 6.0f).length() == Approx(7.0f));
 }
 
-TEST_CASE("VectorF::normalize", "[vectorf]") {
-    VectorF::It v;
-    VectorF::set(v, 3.0f, 4.0f, 0.0f, 0.0f);
-    VectorF::normalize(v);
-    CHECK(VectorF::length(v) == Approx(1.0f).epsilon(0.001f));
+TEST_CASE("Vector3f::normalize", "[vector]") {
+    Vector3f v(3.0f, 4.0f, 0.0f);
+    v.normalize();
+    CHECK(v.length() == Approx(1.0f).epsilon(0.001f));
     CHECK(v.x == Approx(0.6f).epsilon(0.001f));
     CHECK(v.y == Approx(0.8f).epsilon(0.001f));
 
-    // zero vector — should not crash
-    VectorF::It z;
-    VectorF::normalize(z);
+    // zero vector: unchanged, no NaN
+    Vector3f z;
+    z.normalize();
     CHECK(z.x == 0.0f);
+    CHECK(z.y == 0.0f);
+    CHECK(z.z == 0.0f);
 }
 
-TEST_CASE("VectorF::dot", "[vectorf]") {
-    VectorF::It right, up, fwd;
-    VectorF::set(right, 1.0f, 0.0f, 0.0f, 0.0f);
-    VectorF::set(up,    0.0f, 1.0f, 0.0f, 0.0f);
-    VectorF::set(fwd,   0.0f, 0.0f, 1.0f, 0.0f);
-
-    CHECK(VectorF::dot(right, up)    == Approx(0.0f));
-    CHECK(VectorF::dot(right, right) == Approx(1.0f));
-    CHECK(VectorF::dot(right, fwd)   == Approx(0.0f));
+TEST_CASE("Vector3f::dot", "[vector]") {
+    Vector3f right(1.0f, 0.0f, 0.0f), up(0.0f, 1.0f, 0.0f), fwd(0.0f, 0.0f, 1.0f);
+    CHECK(right.dot(up)    == Approx(0.0f));
+    CHECK(right.dot(right) == Approx(1.0f));
+    CHECK(right.dot(fwd)   == Approx(0.0f));
+    CHECK(Vector3f(1.0f, 2.0f, 3.0f).dot(Vector3f(4.0f, 5.0f, 6.0f)) == Approx(32.0f));
 }
 
-TEST_CASE("VectorF::cross", "[vectorf]") {
-    VectorF::It right, up, result;
-    VectorF::set(right, 1.0f, 0.0f, 0.0f, 0.0f);
-    VectorF::set(up,    0.0f, 1.0f, 0.0f, 0.0f);
-
-    VectorF::cross(result, right, up);
-    CHECK(result.x == Approx(0.0f));
-    CHECK(result.y == Approx(0.0f));
-    CHECK(result.z == Approx(1.0f));
-    CHECK(result.w == 0.0f);
+TEST_CASE("Vector3f::cross", "[vector]") {
+    Vector3f right(1.0f, 0.0f, 0.0f), up(0.0f, 1.0f, 0.0f);
+    Vector3f r = right.cross(up);
+    CHECK((r == Vector3f(0.0f, 0.0f, 1.0f)));
+    CHECK((up.cross(right) == Vector3f(0.0f, 0.0f, -1.0f)));
+    // (1,2,3) x (4,5,6) = (2*6-3*5, 3*4-1*6, 1*5-2*4) = (-3, 6, -3)
+    CHECK((Vector3f(1.0f, 2.0f, 3.0f).cross(Vector3f(4.0f, 5.0f, 6.0f)) == Vector3f(-3.0f, 6.0f, -3.0f)));
 }
 
-TEST_CASE("VectorF arithmetic functions", "[vectorf]") {
-    VectorF::It p, q, r;
-    VectorF::set(p, 1.0f, 2.0f, 3.0f, 0.0f);
-    VectorF::set(q, 4.0f, 5.0f, 6.0f, 0.0f);
+TEST_CASE("Vector3f in-place arithmetic", "[vector]") {
+    Vector3f p(1.0f, 2.0f, 3.0f), q(4.0f, 5.0f, 6.0f);
 
-    VectorF::add(r, p, q);
-    CHECK(r.x == Approx(5.0f));
-    CHECK(r.y == Approx(7.0f));
-    CHECK(r.z == Approx(9.0f));
+    Vector3f r = p;
+    r.add(q);
+    CHECK((r == Vector3f(5.0f, 7.0f, 9.0f)));
 
-    VectorF::sub(r, q, p);
-    CHECK(r.x == Approx(3.0f));
-    CHECK(r.y == Approx(3.0f));
-    CHECK(r.z == Approx(3.0f));
+    r = q;
+    r.sub(p);
+    CHECK((r == Vector3f(3.0f, 3.0f, 3.0f)));
 
-    VectorF::mul(r, p, q);
-    CHECK(r.x == Approx(4.0f));
-    CHECK(r.y == Approx(10.0f));
-    CHECK(r.z == Approx(18.0f));
+    r = p;
+    r.mul(q);
+    CHECK((r == Vector3f(4.0f, 10.0f, 18.0f)));
 
-    VectorF::scale(r, p, 2.0f);
-    CHECK(r.x == Approx(2.0f));
-    CHECK(r.y == Approx(4.0f));
-    CHECK(r.z == Approx(6.0f));
+    r = q;
+    r.div(Vector3f(2.0f, 5.0f, 3.0f));
+    CHECK((r == Vector3f(2.0f, 1.0f, 2.0f)));
 
-    VectorF::div(r, p, 2.0f);
-    CHECK(r.x == Approx(0.5f));
-    CHECK(r.y == Approx(1.0f));
-    CHECK(r.z == Approx(1.5f));
+    r = p;
+    r.scale(2.0f);
+    CHECK((r == Vector3f(2.0f, 4.0f, 6.0f)));
+
+    r = p;
+    r.invert();
+    CHECK((r == Vector3f(-1.0f, -2.0f, -3.0f)));
+
+    // chaining
+    r = p;
+    r.add(q).scale(2.0f);
+    CHECK((r == Vector3f(10.0f, 14.0f, 18.0f)));
+    CHECK((p == Vector3f(1.0f, 2.0f, 3.0f)));
 }
 
-TEST_CASE("VectorF operators", "[vectorf]") {
-    VectorF::It p = {1.0f, 2.0f, 3.0f, 0.0f};
-    VectorF::It q = {4.0f, 5.0f, 6.0f, 0.0f};
+TEST_CASE("Vector3f operators", "[vector]") {
+    Vector3f p(1.0f, 2.0f, 3.0f), q(4.0f, 5.0f, 6.0f);
 
-    auto sum = p + q;
-    CHECK(sum.x == Approx(5.0f));
-    CHECK(sum.y == Approx(7.0f));
+    CHECK((p + q == Vector3f(5.0f, 7.0f, 9.0f)));
+    CHECK((q - p == Vector3f(3.0f, 3.0f, 3.0f)));
+    CHECK((-p == Vector3f(-1.0f, -2.0f, -3.0f)));
+    CHECK((p * 3.0f == Vector3f(3.0f, 6.0f, 9.0f)));
+    CHECK((q / 2.0f == Vector3f(2.0f, 2.5f, 3.0f)));
+    CHECK((p * q == Vector3f(4.0f, 10.0f, 18.0f)));
+    CHECK((q / p == Vector3f(4.0f, 2.5f, 2.0f)));
 
-    auto diff = q - p;
-    CHECK(diff.x == Approx(3.0f));
+    Vector3f r = p;
+    r += q;
+    CHECK((r == Vector3f(5.0f, 7.0f, 9.0f)));
+    r -= q;
+    CHECK((r == p));
+    r *= q;
+    CHECK((r == Vector3f(4.0f, 10.0f, 18.0f)));
+    r /= q;
+    CHECK((r == p));
+}
 
-    auto neg = -p;
-    CHECK(neg.x == Approx(-1.0f));
-    CHECK(neg.y == Approx(-2.0f));
-
-    auto scaled = p * 3.0f;
-    CHECK(scaled.x == Approx(3.0f));
-    CHECK(scaled.y == Approx(6.0f));
-
-    auto divided = q / 2.0f;
-    CHECK(divided.x == Approx(2.0f));
-
-    auto comp = p * q;
-    CHECK(comp.x == Approx(4.0f));
-
-    VectorF::It a = {1.0f, 2.0f, 3.0f, 4.0f};
-    VectorF::It b = {1.0f, 2.0f, 3.0f, 4.0f};
-    VectorF::It c = {1.0f, 2.0f, 3.0f, 5.0f};
-    CHECK(a == b);
-    CHECK_FALSE(a == c);
+TEST_CASE("Vector3f::toString", "[vector]") {
+    Vector3f v(1.0f, -2.5f, 3.0f);
+    CHECK(strcmp(v.toString(), "[1, -2.5, 3]") == 0);
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// VectorI
+// Vector2 / Vector4
 // ──────────────────────────────────────────────────────────────────────────────
 
-TEST_CASE("VectorI default init is zero", "[vectori]") {
-    VectorI::It v;
+TEST_CASE("Vector2f basics", "[vector]") {
+    Vector2f v;
+    CHECK(v.x == 0.0f);
+    CHECK(v.y == 0.0f);
+    Vector2f a(3.0f, 4.0f);
+    CHECK(a.length() == Approx(5.0f));
+    CHECK(a.dot(Vector2f(1.0f, 2.0f)) == Approx(11.0f));
+    CHECK((a + Vector2f(1.0f) == Vector2f(4.0f, 5.0f)));
+    CHECK((-a == Vector2f(-3.0f, -4.0f)));
+    a.normalize();
+    CHECK(a.x == Approx(0.6f));
+    CHECK(a.y == Approx(0.8f));
+    CHECK(strcmp(Vector2f(1.5f, 2.0f).toString(), "[1.5, 2]") == 0);
+}
+
+TEST_CASE("Vector4f basics", "[vector]") {
+    Vector4f v;
+    CHECK(v.x == 0.0f);
+    CHECK(v.w == 0.0f);
+    Vector4f a(1.0f, 2.0f, 3.0f, 4.0f), b(1.0f, 2.0f, 3.0f, 4.0f), c(1.0f, 2.0f, 3.0f, 5.0f);
+    CHECK((a == b));
+    CHECK((a != c));
+    CHECK(a.dot(b) == Approx(30.0f));
+    CHECK(a.length() == Approx(sqrtf(30.0f)));
+    CHECK((a * 2.0f == Vector4f(2.0f, 4.0f, 6.0f, 8.0f)));
+    CHECK((a - b == Vector4f(0.0f)));
+    Vector4f n(0.0f, 0.0f, 0.0f, 2.0f);
+    n.normalize();
+    CHECK((n == Vector4f(0.0f, 0.0f, 0.0f, 1.0f)));
+    CHECK(strcmp(a.toString(), "[1, 2, 3, 4]") == 0);
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Integer vectors
+// ──────────────────────────────────────────────────────────────────────────────
+
+TEST_CASE("Vector3i default init is zero", "[vector][int]") {
+    Vector3i v;
     CHECK(v.x == 0);
     CHECK(v.y == 0);
     CHECK(v.z == 0);
-    CHECK(v.w == 0);
 }
 
-TEST_CASE("VectorI::set / zero / equals", "[vectori]") {
-    VectorI::It a, b;
-    VectorI::set(a, 1, 2, 3, 4);
+TEST_CASE("Vector3i set / equals", "[vector][int]") {
+    Vector3i a, b(1, 2, 3);
+    a.set(1, 2, 3);
     CHECK(a.x == 1);
     CHECK(a.y == 2);
     CHECK(a.z == 3);
-    CHECK(a.w == 4);
-
-    VectorI::set(b, 1, 2, 3, 4);
-    CHECK(VectorI::equals(a, b));
-
-    VectorI::zero(a);
-    CHECK(a.x == 0);
-    CHECK(a.y == 0);
-    CHECK(a.z == 0);
-    CHECK(a.w == 0);
-    CHECK_FALSE(VectorI::equals(a, b));
+    CHECK(a.equals(b));
+    a.set(0, 0, 0);
+    CHECK_FALSE(a.equals(b));
 }
 
-TEST_CASE("VectorI::length", "[vectori]") {
-    VectorI::It v;
-    VectorI::set(v, 3, 4, 0, 0);
-    CHECK(VectorI::length(v) == Approx(5.0f));
+TEST_CASE("Vector3i::length", "[vector][int]") {
+    CHECK(Vector3i(3, 4, 0).length() == Approx(5.0f));
 }
 
-TEST_CASE("VectorI::dot", "[vectori]") {
-    VectorI::It a, b;
-    VectorI::set(a, 1, 0, 0, 0);
-    VectorI::set(b, 0, 1, 0, 0);
-    CHECK(VectorI::dot(a, b) == 0);
-
-    VectorI::set(b, 2, 0, 0, 0);
-    CHECK(VectorI::dot(a, b) == 2);
+TEST_CASE("Vector3i::dot", "[vector][int]") {
+    Vector3i a(1, 0, 0);
+    CHECK(a.dot(Vector3i(0, 1, 0)) == 0);
+    CHECK(a.dot(Vector3i(2, 0, 0)) == 2);
 }
 
-TEST_CASE("VectorI::cross", "[vectori]") {
-    VectorI::It right, up, result;
-    VectorI::set(right, 1, 0, 0, 0);
-    VectorI::set(up,    0, 1, 0, 0);
-    VectorI::cross(result, right, up);
-    CHECK(result.x == 0);
-    CHECK(result.y == 0);
-    CHECK(result.z == 1);
-    CHECK(result.w == 0);
+TEST_CASE("Vector3i::cross", "[vector][int]") {
+    Vector3i r = Vector3i(1, 0, 0).cross(Vector3i(0, 1, 0));
+    CHECK((r == Vector3i(0, 0, 1)));
 }
 
-TEST_CASE("VectorI arithmetic functions", "[vectori]") {
-    VectorI::It p, q, r;
-    VectorI::set(p, 1, 2, 3, 0);
-    VectorI::set(q, 4, 5, 6, 0);
-
-    VectorI::add(r, p, q);
-    CHECK(r.x == 5); CHECK(r.y == 7); CHECK(r.z == 9);
-
-    VectorI::sub(r, q, p);
-    CHECK(r.x == 3); CHECK(r.y == 3); CHECK(r.z == 3);
-
-    VectorI::mul(r, p, q);
-    CHECK(r.x == 4); CHECK(r.y == 10); CHECK(r.z == 18);
-
-    VectorI::scale(r, p, 2);
-    CHECK(r.x == 2); CHECK(r.y == 4); CHECK(r.z == 6);
-
-    VectorI::div(r, p, 2);
-    CHECK(r.x == 0); CHECK(r.y == 1); CHECK(r.z == 1);
+TEST_CASE("Vector3i arithmetic", "[vector][int]") {
+    Vector3i p(1, 2, 3), q(4, 5, 6);
+    CHECK((p + q == Vector3i(5, 7, 9)));
+    CHECK((q - p == Vector3i(3, 3, 3)));
+    CHECK((p * q == Vector3i(4, 10, 18)));
+    CHECK((p * 2 == Vector3i(2, 4, 6)));
+    CHECK((p / 2 == Vector3i(0, 1, 1))); // integer division
+    CHECK((-p == Vector3i(-1, -2, -3)));
+    Vector3i r = p;
+    r.scale(3);
+    CHECK((r == Vector3i(3, 6, 9)));
 }
 
-TEST_CASE("VectorI operators", "[vectori]") {
-    VectorI::It p = {1, 2, 3, 0};
-    VectorI::It q = {4, 5, 6, 0};
-
-    auto sum = p + q;
-    CHECK(sum.x == 5);
-
-    auto neg = -p;
-    CHECK(neg.x == -1);
-
-    auto scaled = p * 3;
-    CHECK(scaled.x == 3);
-
-    auto divided = q / 2;
-    CHECK(divided.x == 2);
-
-    VectorI::It a = {1, 2, 3, 4};
-    VectorI::It b = {1, 2, 3, 4};
-    CHECK(a == b);
+TEST_CASE("Vector2i / Vector4i", "[vector][int]") {
+    Vector2i a(7, 9);
+    CHECK((a / Vector2i(2, 3) == Vector2i(3, 3)));
+    Vector4i b(1, 2, 3, 4);
+    CHECK((b + Vector4i(1) == Vector4i(2, 3, 4, 5)));
+    CHECK(b.dot(b) == 30);
 }

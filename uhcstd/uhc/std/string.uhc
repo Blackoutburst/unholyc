@@ -1,0 +1,383 @@
+#include <ctype.h>
+#include <stdarg.h>
+
+/// Heap-allocated, null-terminated byte string with value semantics.
+/// Transforming methods (trim, replace, substring, ...) return a new String;
+/// insert, removeAt, concat and += change it in place.
+class String {
+    private I8* handle = nullptr
+    /// Number of bytes, not counting the terminating 0
+    U64 length = 0
+
+    /// Copy a C string (null is the empty string)
+    constructor(const I8* str)
+    /// Copy the first n bytes of str
+    constructor(const I8* str, U64 n)
+    constructor(String other)
+    destructor() { free(handle) }
+
+    /// The bytes as a C string, valid while the String is alive and unchanged
+    const I8* cstr()
+    /// A malloc'd copy of the C string; the caller frees it
+    I8* dup()
+    U8 isEmpty()
+    /// Byte at index, panics when out of range
+    I8 charAt(U64 index)
+    I8& operator[](U64 index)
+
+    U8 equals(String other)
+    /// <0, 0 or >0, like strcmp
+    I32 compareTo(String other)
+    U64 hash()
+    U8 operator==(String other)
+    U8 operator!=(String other)
+    U8 operator<(String other)
+
+    String operator+(String other)
+    String operator+(const I8* other)
+    String operator+(I8 c)
+    String operator+(U8 v)
+    String operator+(I16 v)
+    String operator+(U16 v)
+    String operator+(I32 v)
+    String operator+(U32 v)
+    String operator+(I64 v)
+    String operator+(U64 v)
+    String operator+(F32 v)
+    String operator+(F64 v)
+    /// Anything with a toString() method
+    template<typename T, typename = decltype(((T*)nullptr)->toString())>
+    String operator+(T& v) { return *this + String(v.toString()) }
+
+    String& operator+=(String other)
+    template<typename T>
+    String& operator+=(const T& v) {
+        *this = *this + v
+        return *this
+    }
+
+    /// Append in place
+    U0 concat(String other)
+    /// Insert one byte before index (clamped to length)
+    U0 insert(U64 index, I8 c)
+    U0 removeAt(U64 index)
+
+    U8 contains(String sub)
+    U8 startsWith(String prefix)
+    U8 endsWith(String suffix)
+    /// Offset of the first sub at or after from, or -1
+    I64 indexOf(String sub, U64 from = 0)
+    /// Offset of the last sub, or -1
+    I64 lastIndexOf(String sub)
+
+    /// Bytes [begin, end), both clamped to length
+    String substring(U64 begin, U64 end = (U64)-1)
+    String toUpperCase()
+    String toLowerCase()
+    String trim()
+    String trimStart()
+    String trimEnd()
+    /// Every occurrence of from replaced by to (unchanged when from is empty)
+    String replace(String from, String to)
+    String repeat(U64 n)
+    String reverse()
+    /// Parts between delimiters (always at least one; empty delimiter: the whole string)
+    List<String> split(String delimiter)
+
+    /// Parse as a number; 0 when the string does not start with one
+    I32 toI32()
+    I64 toI64()
+    F32 toF32()
+    F64 toF64()
+
+    /// %T hook
+    const I8* toString() { return cstr() }
+
+    object {
+        /// printf-style formatting
+        String format(const I8* fmt, ...) {
+            va_list a
+            va_start(a, fmt)
+            String s = String.vformat(fmt, a)
+            va_end(a)
+            return s
+        }
+
+        String vformat(const I8* fmt, va_list args) {
+            va_list copy
+            va_copy(copy, args)
+            I32 n = vsnprintf(nullptr, 0, fmt, copy)
+            va_end(copy)
+            String s
+            if (n <= 0) return s
+            s.assign(nullptr, (U64)n)
+            vsnprintf(s.handle, (U64)n + 1, fmt, args)
+            return s
+        }
+
+        /// Concatenate parts with sep between each pair
+        String join(List<String> parts, String sep)
+    }
+
+    private U0 assign(const I8* src, U64 n)
+}
+
+String operator+(const I8* a, String b)
+
+String.constructor(const I8* str) {
+    assign(str, str ? strlen(str) : 0)
+}
+
+String.constructor(const I8* str, U64 n) {
+    assign(str, n)
+}
+
+String.constructor(String other) {
+    assign(other.handle, other.length)
+}
+
+U0 String.assign(const I8* src, U64 n) {
+    I8* buf = (I8*)malloc(n + 1)
+    if (!buf) uhcPanic("String: out of memory")
+    if (src) memcpy(buf, src, n)
+    else memset(buf, 0, n)
+    buf[n] = 0
+    free(handle)
+    handle = buf
+    length = n
+}
+
+const I8* String.cstr() {
+    return handle ? handle : ""
+}
+
+I8* String.dup() {
+    I8* p = (I8*)malloc(length + 1)
+    if (!p) uhcPanic("String: out of memory")
+    memcpy(p, cstr(), length + 1)
+    return p
+}
+
+U8 String.isEmpty() {
+    return length == 0
+}
+
+I8 String.charAt(U64 index) {
+    if (index >= length) uhcPanic("String: index out of range")
+    return handle[index]
+}
+
+I8& String.operator[](U64 index) {
+    if (index >= length) uhcPanic("String: index out of range")
+    return handle[index]
+}
+
+U8 String.equals(String other) {
+    return length == other.length && memcmp(cstr(), other.cstr(), length) == 0
+}
+
+I32 String.compareTo(String other) {
+    return strcmp(cstr(), other.cstr())
+}
+
+U64 String.hash() {
+    U64 h = 1469598103934665603ULL // FNV-1a
+    for (U64 i = 0; i < length; i++) {
+        h ^= (U8)handle[i]
+        h *= 1099511628211ULL
+    }
+    return h
+}
+
+U8 String.operator==(String other) { return equals(other) }
+U8 String.operator!=(String other) { return !equals(other) }
+U8 String.operator<(String other) { return compareTo(other) < 0 }
+
+String String.operator+(String other) {
+    String r = *this
+    r.concat(other)
+    return r
+}
+
+String String.operator+(const I8* other) {
+    String r = *this
+    r.concat(String(other))
+    return r
+}
+
+String String.operator+(I8 c) {
+    String r = *this
+    r.insert(r.length, c)
+    return r
+}
+
+String String.operator+(U8 v)  { return *this + String.format("%u", (U32)v) }
+String String.operator+(I16 v) { return *this + String.format("%d", (I32)v) }
+String String.operator+(U16 v) { return *this + String.format("%u", (U32)v) }
+String String.operator+(I32 v) { return *this + String.format("%d", v) }
+String String.operator+(U32 v) { return *this + String.format("%u", v) }
+String String.operator+(I64 v) { return *this + String.format("%lld", v) }
+String String.operator+(U64 v) { return *this + String.format("%llu", v) }
+String String.operator+(F32 v) { return *this + String.format("%g", (F64)v) }
+String String.operator+(F64 v) { return *this + String.format("%g", v) }
+
+String& String.operator+=(String other) {
+    concat(other)
+    return *this
+}
+
+String operator+(const I8* a, String b) {
+    String r = a
+    r.concat(b)
+    return r
+}
+
+U0 String.concat(String other) {
+    U64 n = length + other.length
+    I8* buf = (I8*)malloc(n + 1)
+    if (!buf) uhcPanic("String: out of memory")
+    memcpy(buf, cstr(), length)
+    memcpy(buf + length, other.cstr(), other.length)
+    buf[n] = 0
+    free(handle)
+    handle = buf
+    length = n
+}
+
+U0 String.insert(U64 index, I8 c) {
+    if (index > length) index = length
+    I8* buf = (I8*)malloc(length + 2)
+    if (!buf) uhcPanic("String: out of memory")
+    memcpy(buf, cstr(), index)
+    buf[index] = c
+    memcpy(buf + index + 1, cstr() + index, length - index)
+    buf[length + 1] = 0
+    free(handle)
+    handle = buf
+    length++
+}
+
+U0 String.removeAt(U64 index) {
+    if (index >= length) return
+    memmove(handle + index, handle + index + 1, length - index) // moves the 0 too
+    length--
+}
+
+U8 String.contains(String sub) {
+    return indexOf(sub, 0) >= 0
+}
+
+U8 String.startsWith(String prefix) {
+    return prefix.length <= length && memcmp(cstr(), prefix.cstr(), prefix.length) == 0
+}
+
+U8 String.endsWith(String suffix) {
+    return suffix.length <= length &&
+           memcmp(cstr() + length - suffix.length, suffix.cstr(), suffix.length) == 0
+}
+
+I64 String.indexOf(String sub, U64 from) {
+    if (from > length) return -1
+    if (sub.length == 0) return (I64)from
+    for (U64 i = from; i + sub.length <= length; i++) {
+        if (memcmp(handle + i, sub.cstr(), sub.length) == 0) return (I64)i
+    }
+    return -1
+}
+
+I64 String.lastIndexOf(String sub) {
+    if (sub.length > length) return -1
+    for (U64 i = length - sub.length + 1; i-- > 0;) {
+        if (memcmp(cstr() + i, sub.cstr(), sub.length) == 0) return (I64)i
+    }
+    return -1
+}
+
+String String.substring(U64 begin, U64 end) {
+    if (end > length) end = length
+    if (begin > end) begin = end
+    return String(cstr() + begin, end - begin)
+}
+
+String String.toUpperCase() {
+    String r = *this
+    for (U64 i = 0; i < r.length; i++) r.handle[i] = (I8)toupper((U8)r.handle[i])
+    return r
+}
+
+String String.toLowerCase() {
+    String r = *this
+    for (U64 i = 0; i < r.length; i++) r.handle[i] = (I8)tolower((U8)r.handle[i])
+    return r
+}
+
+String String.trim() {
+    return trimStart().trimEnd()
+}
+
+String String.trimStart() {
+    U64 b = 0
+    while (b < length && isspace((U8)handle[b])) b++
+    return substring(b)
+}
+
+String String.trimEnd() {
+    U64 e = length
+    while (e > 0 && isspace((U8)handle[e - 1])) e--
+    return substring(0, e)
+}
+
+String String.replace(String from, String to) {
+    if (from.length == 0) return *this
+    String out
+    U64 start = 0
+    for (I64 at = indexOf(from, 0); at >= 0; at = indexOf(from, start)) {
+        out.concat(substring(start, (U64)at))
+        out.concat(to)
+        start = (U64)at + from.length
+    }
+    out.concat(substring(start))
+    return out
+}
+
+String String.repeat(U64 n) {
+    String r
+    r.assign(nullptr, length * n)
+    for (U64 i = 0; i < n; i++) memcpy(r.handle + i * length, cstr(), length)
+    return r
+}
+
+String String.reverse() {
+    String r = *this
+    for (U64 i = 0; i < length; i++) r.handle[i] = handle[length - 1 - i]
+    return r
+}
+
+List<String> String.split(String delimiter) {
+    List<String> parts
+    if (delimiter.length == 0) {
+        parts.push(*this)
+        return parts
+    }
+    U64 start = 0
+    for (I64 at = indexOf(delimiter, 0); at >= 0; at = indexOf(delimiter, start)) {
+        parts.push(substring(start, (U64)at))
+        start = (U64)at + delimiter.length
+    }
+    parts.push(substring(start))
+    return parts
+}
+
+I32 String.toI32() { return (I32)strtol(cstr(), nullptr, 10) }
+I64 String.toI64() { return strtoll(cstr(), nullptr, 10) }
+F32 String.toF32() { return strtof(cstr(), nullptr) }
+F64 String.toF64() { return strtod(cstr(), nullptr) }
+
+String String.join(List<String> parts, String sep) {
+    String out
+    for (U64 i = 0; i < parts.size(); i++) {
+        if (i > 0) out.concat(sep)
+        out.concat(parts[i])
+    }
+    return out
+}

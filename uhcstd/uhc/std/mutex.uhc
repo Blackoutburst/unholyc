@@ -1,0 +1,45 @@
+#if defined(_WIN32) || defined(_WIN64)
+    #include <winsock2.h>
+    #include <windows.h>
+#else
+    #include <pthread.h>
+#endif
+
+/// Mutual exclusion lock. Not copyable; destroyed with the object.
+class Mutex {
+#if defined(_WIN32) || defined(_WIN64)
+    CRITICAL_SECTION handle
+#else
+    pthread_mutex_t handle
+#endif
+    private U8 ready = 0
+
+    constructor()
+    destructor()
+
+    /// Block until the lock is held
+    U0 lock()
+    /// 1 if the lock was free and is now held
+    U8 tryLock()
+    U0 unlock()
+}
+
+#if defined(_WIN32) || defined(_WIN64)
+Mutex.constructor() {
+    InitializeCriticalSection(&handle)
+    ready = 1
+}
+Mutex.destructor() { if (ready) DeleteCriticalSection(&handle) }
+U0 Mutex.lock() { EnterCriticalSection(&handle) }
+U8 Mutex.tryLock() { return TryEnterCriticalSection(&handle) != 0 }
+U0 Mutex.unlock() { LeaveCriticalSection(&handle) }
+#else
+Mutex.constructor() {
+    pthread_mutex_init(&handle, nullptr)
+    ready = 1
+}
+Mutex.destructor() { if (ready) pthread_mutex_destroy(&handle) }
+U0 Mutex.lock() { pthread_mutex_lock(&handle) }
+U8 Mutex.tryLock() { return pthread_mutex_trylock(&handle) == 0 }
+U0 Mutex.unlock() { pthread_mutex_unlock(&handle) }
+#endif
