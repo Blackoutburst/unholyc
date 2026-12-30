@@ -4501,12 +4501,32 @@ static std::vector<Token> assemble(const std::vector<Piece>& ps) {
 }
 
 } // namespace hl
+// `s` without its #line directives and empty lines.
+static std::string withoutLineDirectives(const std::string& s) {
+    std::string res;
+    res.reserve(s.size());
+    for (size_t b = 0; b < s.size();) {
+        size_t e = s.find('\n', b);
+        e = e == std::string::npos ? s.size() : e + 1;
+        if (s[b] != '\n' && s.compare(b, 6, "#line ") != 0) res.append(s, b, e - b);
+        b = e;
+    }
+    return res;
+}
+
 static void writeIfChanged(const fs::path& p, const std::string& content) {
+    // UHC_STABLE_HEADERS=1: a header whose #line numbers alone moved is kept, so adding a
+    // line to one function body does not rebuild every file. Until that header changes for
+    // real, errors and debug info pointing into it can be some lines off (a .cc never is).
+    static const char* env = std::getenv("UHC_STABLE_HEADERS");
+    static const bool stable = env && *env && std::string(env) != "0";
     std::error_code ec;
     if (fs::exists(p, ec)) {
         std::ifstream f(p, std::ios::binary);
         std::string old{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
         if (old == content) return; // keep the mtime: make does not rebuild dependents
+        if (stable && p.extension() == ".hh" &&
+            withoutLineDirectives(old) == withoutLineDirectives(content)) return;
     }
     fs::create_directories(p.parent_path(), ec);
     writeFile(p.string(), content);

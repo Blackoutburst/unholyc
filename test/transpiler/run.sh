@@ -75,6 +75,36 @@ else
 fi
 rm -rf "$SAME_DIR"
 
+# UHC_STABLE_HEADERS=1: a line added to a function body rewrites that .cc but no header;
+# a new field still rewrites types.hh. Without the variable, #line stays exact.
+printf "%-20s " "stable_headers"
+SH_IN=$(mktemp -d); SH_OUT=$(mktemp -d)
+cp "$TESTS_DIR/headerless/"* "$SH_IN/"
+sh_headers() { (cd "$SH_OUT" && find . -name '*.hh' | LC_ALL=C sort | xargs cat | cksum); }
+sh_edit() { sed "$1" "$SH_IN/a_shape.uhc" > "$SH_IN/tmp" && mv "$SH_IN/tmp" "$SH_IN/a_shape.uhc"; }
+sh_ok=1
+"$UHC" "$SH_IN" "$SH_OUT" >/dev/null 2>&1 || sh_ok=0
+SH_H0=$(sh_headers); SH_C0=$(cksum < "$SH_OUT/a_shape.cc")
+sh_edit 's/^        s.sides = sides$/        s.sides = 0;\
+        s.sides = sides/'
+UHC_STABLE_HEADERS=1 "$UHC" "$SH_IN" "$SH_OUT" >/dev/null 2>&1 || sh_ok=0
+[ "$(sh_headers)" = "$SH_H0" ] || sh_ok=0
+[ "$(cksum < "$SH_OUT/a_shape.cc")" != "$SH_C0" ] || sh_ok=0
+"$UHC" "$SH_IN" "$SH_OUT" >/dev/null 2>&1 || sh_ok=0
+[ "$(sh_headers)" != "$SH_H0" ] || sh_ok=0
+sh_edit 's/^        I32 sides$/        I32 sides; I32 extra/'
+UHC_STABLE_HEADERS=1 "$UHC" "$SH_IN" "$SH_OUT" >/dev/null 2>&1 || sh_ok=0
+grep -q 'int extra' "$SH_OUT/__uhc/types.hh" || sh_ok=0
+if [ $sh_ok = 1 ]; then
+    echo "PASS"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL"
+    ERRORS+=("stable_headers: wrong headers rewritten with UHC_STABLE_HEADERS=1")
+    FAIL=$((FAIL + 1))
+fi
+rm -rf "$SH_IN" "$SH_OUT"
+
 # -ffreestanding: the generated code (self, auto toString, swizzle, trailing lambda,
 # user toString) must compile with no libc / C++ standard library headers at all.
 printf "%-20s " "freestanding"

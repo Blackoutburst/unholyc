@@ -228,6 +228,7 @@ X.cc              X.hh + X's ordinary definitions
 - `U0 Ns.f() { }` outside its namespace gets a prototype inside `namespace Ns`.
 - Two types holding each other by value is an error (infinite size); pointer cycles are fine (forward decls).
 - Generated files are only rewritten when their content changes, so make/-MD skip unchanged code.
+- `UHC_STABLE_HEADERS=1` (environment, for incremental builds): a generated header is also kept when only its `#line` numbers moved, so adding a line to a function body rebuilds one file. Errors / debug info pointing into such a header can be a few lines off until it changes for real; `.cc` files are always exact. Covered by `stable_headers` in `test/transpiler/run.sh`.
 - C++ code includes `X.hh` to use anything from `X.uhc`.
 - `--overlay <file> <buffer>` reads `<buffer>` in place of `<file>` (the language server checks unsaved edits with a whole-project transpile).
 - A top-of-file `#if` block that contains declarations keeps its condition (it is not shared).
