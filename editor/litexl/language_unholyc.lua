@@ -46,6 +46,10 @@ syntax.add {
 
     { pattern = "%.()[%u][%w_]*",  type = { "operator", "struct" } },
 
+    -- Trailing lambda without parentheses: `list.forEach {`, `repeat { (i) ->`
+    { pattern = "%.()[%l_][%w_]*%s*%f[{]",      type = { "operator", "function" } },
+    { pattern = "[%l_][%w_]*()%s*{%s*%f[(]",    type = { "function", "operator" } },
+
     { pattern = "[%a_][%w_]*_t%f[^%w_]",  type = "keyword2" },
 
     { pattern = "::",                 type = "operator" },
