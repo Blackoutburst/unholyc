@@ -30,6 +30,31 @@ I32 main() {
     }
     if (hits != 3) fails++   // 1<42, 1<7, 7<42
 
+    // same without parentheses, three levels deep, with statements after the inner call
+    I32 bare = 0
+    I32 outer = 0
+    numbers.forEach { (a) ->
+        numbers.forEach { (b) ->
+            if (b < a) bare++
+            numbers.forEach { (c) ->
+                if (c == a && c == b) bare += 10
+            }
+        }
+        outer++
+    }
+    if (bare != 33) fails++  // 3 pairs + 3 * 10
+    if (outer != 3) fails++
+
+    // mixed: bare inside parenthesised, and the reverse
+    I32 mixed = 0
+    numbers.forEach() { (a) ->
+        numbers.forEach { (b) -> mixed += b }
+    }
+    numbers.forEach { (a) ->
+        numbers.forEach() { (b) -> mixed += b }
+    }
+    if (mixed != 300) fails++
+
     printf(fails ? "FAIL %d\n" : "lambda_nested ok\n", fails)
     return fails
 }

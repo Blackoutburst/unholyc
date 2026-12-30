@@ -2808,6 +2808,16 @@ class Transpiler {
                         i = bi;
                         continue;
                     }
+                    // `f { (x) -> ... }`: same without parentheses, as in top-level bodies
+                    if (lp < toks.size() && toks[lp].type == TK::LBRACE &&
+                        !CONTROL_FLOW_KW.count(v)) {
+                        if (LambdaReg* bare = findLambdaReg(v, true)) {
+                            ExtractedBody eb = extractBodyFrom(toks, lp);
+                            buf << v << "(" << inlineLambdaText(*bare, eb) << ")";
+                            i = lp;
+                            continue;
+                        }
+                    }
                 }
 
                 if (v == "self") {
