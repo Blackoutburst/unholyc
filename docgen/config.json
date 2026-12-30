@@ -11,6 +11,7 @@
       "sourceFiles": [
         "uhcstd/uhc/std/core.uhh",
         "uhcstd/uhc/std/string.uhc",
+        "uhcstd/uhc/std/utils.uhc",
         "uhcstd/uhc/std/list.uhc",
         "uhcstd/uhc/std/hashmap.uhc",
         "uhcstd/uhc/std/buffer.uhc",

@@ -2,6 +2,7 @@
 // UnholyC standard library: containers, strings and OS basics.
 // Facade header: each line pulls the generated header of one stdlib source.
 #include "uhc/std/string.uhc"
+#include "uhc/std/utils.uhc"
 #include "uhc/std/list.uhc"
 #include "uhc/std/hashmap.uhc"
 #include "uhc/std/buffer.uhc"

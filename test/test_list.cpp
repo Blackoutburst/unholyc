@@ -231,3 +231,74 @@ TEST_CASE("List of Lists", "[list]") {
     CHECK(grid.size() == 5);
     CHECK(grid[3][4] == 34);
 }
+
+struct Counted {
+    static inline int copies = 0, live = 0;
+    int v = 0;
+    Counted(int x) : v(x) { live++; }
+    Counted(const Counted& o) : v(o.v) { copies++; live++; }
+    Counted(Counted&& o) noexcept : v(o.v) { o.v = -1; live++; }
+    Counted& operator=(const Counted& o) { v = o.v; copies++; return *this; }
+    Counted& operator=(Counted&& o) noexcept { v = o.v; o.v = -1; return *this; }
+    ~Counted() { live--; }
+};
+
+TEST_CASE("List moves temporaries instead of copying them", "[list]") {
+    Counted::copies = 0;
+    {
+        List<Counted> l;
+        for (int i = 0; i < 100; i++) l.push(Counted(i));
+        l.insert(1, Counted(500));
+        l.pushFront(Counted(600));
+        CHECK(Counted::copies == 0);
+        Counted keep(7);
+        l.push(keep);
+        CHECK(Counted::copies == 1);
+        CHECK(keep.v == 7);
+        CHECK(l[0].v == 600);
+        CHECK(l[1].v == 0);
+        CHECK(l[2].v == 500);
+        CHECK(l.size() == 103);
+    }
+    CHECK(Counted::live == 0);
+}
+
+TEST_CASE("List::push of its own element while growing", "[list]") {
+    List<String> l;
+    l.push(String("first"));
+    for (int i = 0; i < 40; i++) l.push(l[0]);
+    CHECK(l.size() == 41);
+    CHECK(l[0] == String("first"));
+    CHECK(l[40] == String("first"));
+}
+
+TEST_CASE("List::sort is stable and sorts any size", "[list]") {
+    struct Item { int key, order; };
+    unsigned seed = 1;
+    for (int n : {0, 1, 2, 15, 16, 17, 31, 32, 33, 48, 100, 1000, 4097}) {
+        for (int keys : {3, 1000000}) {
+            List<Item> l;
+            for (int i = 0; i < n; i++) {
+                seed = seed * 1103515245u + 12345u;
+                l.push(Item{(int)((seed >> 8) % keys), i});
+            }
+            l.sort([](Item a, Item b) { return a.key < b.key; });
+            bool ok = l.size() == (unsigned long long)n;
+            for (int i = 1; i < n; i++)
+                if (l[i - 1].key > l[i].key ||
+                    (l[i - 1].key == l[i].key && l[i - 1].order > l[i].order)) ok = false;
+            INFO("n=" << n << " keys=" << keys);
+            CHECK(ok);
+        }
+    }
+    Counted::live = 0;
+    {
+        List<Counted> l;
+        for (int i = 0; i < 500; i++) l.push(Counted((i * 7919) % 500));
+        l.sort([](const Counted& a, const Counted& b) { return a.v < b.v; });
+        bool ok = true;
+        for (int i = 0; i < 500; i++) if (l[i].v != i) ok = false;
+        CHECK(ok);
+    }
+    CHECK(Counted::live == 0);
+}

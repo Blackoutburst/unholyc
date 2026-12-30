@@ -8,6 +8,7 @@ class String {
     private I8* handle = nullptr
     /// Number of bytes, not counting the terminating 0
     U64 length = 0
+    private U64 cap = 0 // bytes handle can hold, not counting the terminating 0
 
     /// Copy a C string (null is the empty string)
     constructor(const I8* str)
@@ -47,14 +48,20 @@ class String {
     String operator+(F64 v)
     /// Anything with a toString() method
     template<typename T, typename = decltype(((T*)nullptr)->toString())>
-    String operator+(T& v) { return *this + String(v.toString()) }
+    String operator+(const T& v) { return *this + ((T&)v).toString() }
 
     String& operator+=(String other)
+    String& operator+=(const I8* other)
+    String& operator+=(I8 c)
+    /// Anything + accepts
     template<typename T>
     String& operator+=(const T& v) {
-        *this = *this + v
+        concat(String() + v)
         return *this
     }
+
+    /// Make room for n bytes, so appending up to there does not allocate
+    U0 reserve(U64 n)
 
     /// Append in place
     U0 concat(String other)
@@ -120,6 +127,8 @@ class String {
     }
 
     private U0 assign(const I8* src, U64 n)
+    private U0 grow(U64 n)
+    private U0 append(const I8* src, U64 n)
 }
 
 String operator+(const I8* a, String b)
@@ -145,6 +154,36 @@ U0 String.assign(const I8* src, U64 n) {
     free(handle)
     handle = buf
     length = n
+    cap = n
+}
+
+U0 String.reserve(U64 n) {
+    if (handle && n <= cap) return
+    if (n < length) n = length
+    I8* buf = (I8*)realloc(handle, n + 1)
+    if (!buf) uhcPanic("String: out of memory")
+    buf[length] = 0
+    handle = buf
+    cap = n
+}
+
+// Room for n bytes, at least doubling so that repeated appends stay linear
+U0 String.grow(U64 n) {
+    if (handle && n <= cap) return
+    U64 want = cap * 2
+    if (want < 15) want = 15
+    reserve(n > want ? n : want)
+}
+
+U0 String.append(const I8* src, U64 n) {
+    if (n == 0) return
+    // src may point into this string, which growing moves
+    U64 offset = (U64)((uintptr_t)src - (uintptr_t)handle)
+    U8 inside = handle && offset <= length
+    grow(length + n)
+    memmove(handle + length, inside ? handle + offset : src, n)
+    length += n
+    handle[length] = 0
 }
 
 const I8* String.cstr() {
@@ -194,30 +233,37 @@ U8 String.operator!=(String other) { return !equals(other) }
 U8 String.operator<(String other) { return compareTo(other) < 0 }
 
 String String.operator+(String other) {
-    String r = *this
-    r.concat(other)
+    String r
+    r.reserve(length + other.length)
+    r.append(handle, length)
+    r.append(other.handle, other.length)
     return r
 }
 
 String String.operator+(const I8* other) {
-    String r = *this
-    r.concat(String(other))
+    U64 n = other ? strlen(other) : 0
+    String r
+    r.reserve(length + n)
+    r.append(handle, length)
+    r.append(other, n)
     return r
 }
 
 String String.operator+(I8 c) {
-    String r = *this
-    r.insert(r.length, c)
+    String r
+    r.reserve(length + 1)
+    r.append(handle, length)
+    r.append(&c, 1)
     return r
 }
 
-String String.operator+(U8 v)  { return *this + String.format("%u", (U32)v) }
-String String.operator+(I16 v) { return *this + String.format("%d", (I32)v) }
-String String.operator+(U16 v) { return *this + String.format("%u", (U32)v) }
-String String.operator+(I32 v) { return *this + String.format("%d", v) }
-String String.operator+(U32 v) { return *this + String.format("%u", v) }
-String String.operator+(I64 v) { return *this + String.format("%lld", v) }
-String String.operator+(U64 v) { return *this + String.format("%llu", v) }
+String String.operator+(U8 v)  { return *this + utoa(v) }
+String String.operator+(I16 v) { return *this + itoa(v) }
+String String.operator+(U16 v) { return *this + utoa(v) }
+String String.operator+(I32 v) { return *this + itoa(v) }
+String String.operator+(U32 v) { return *this + utoa(v) }
+String String.operator+(I64 v) { return *this + itoa(v) }
+String String.operator+(U64 v) { return *this + utoa(v) }
 String String.operator+(F32 v) { return *this + String.format("%g", (F64)v) }
 String String.operator+(F64 v) { return *this + String.format("%g", v) }
 
@@ -226,34 +272,33 @@ String& String.operator+=(String other) {
     return *this
 }
 
+String& String.operator+=(const I8* other) {
+    if (other) append(other, strlen(other))
+    return *this
+}
+
+String& String.operator+=(I8 c) {
+    append(&c, 1)
+    return *this
+}
+
 String operator+(const I8* a, String b) {
-    String r = a
+    String r
+    r.reserve((a ? strlen(a) : 0) + b.length)
+    r += a
     r.concat(b)
     return r
 }
 
 U0 String.concat(String other) {
-    U64 n = length + other.length
-    I8* buf = (I8*)malloc(n + 1)
-    if (!buf) uhcPanic("String: out of memory")
-    memcpy(buf, cstr(), length)
-    memcpy(buf + length, other.cstr(), other.length)
-    buf[n] = 0
-    free(handle)
-    handle = buf
-    length = n
+    append(other.handle, other.length)
 }
 
 U0 String.insert(U64 index, I8 c) {
     if (index > length) index = length
-    I8* buf = (I8*)malloc(length + 2)
-    if (!buf) uhcPanic("String: out of memory")
-    memcpy(buf, cstr(), index)
-    buf[index] = c
-    memcpy(buf + index + 1, cstr() + index, length - index)
-    buf[length + 1] = 0
-    free(handle)
-    handle = buf
+    grow(length + 1)
+    memmove(handle + index + 1, handle + index, length - index + 1) // moves the 0 too
+    handle[index] = c
     length++
 }
 
@@ -332,11 +377,11 @@ String String.replace(String from, String to) {
     String out
     U64 start = 0
     for (I64 at = indexOf(from, 0); at >= 0; at = indexOf(from, start)) {
-        out.concat(substring(start, (U64)at))
+        out.append(cstr() + start, (U64)at - start)
         out.concat(to)
         start = (U64)at + from.length
     }
-    out.concat(substring(start))
+    out.append(cstr() + start, length - start)
     return out
 }
 

@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 #include <uhcstd.hh>
+#include <math.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -382,4 +383,116 @@ TEST_CASE("String::toString returns the C string", "[string]") {
     String s("tostr");
     CHECK(s.toString() == s.cstr());
     CHECK(strcmp(uhc_tostring(s), "tostr") == 0);
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Growth
+// ──────────────────────────────────────────────────────────────────────────────
+
+TEST_CASE("String += in a loop", "[string]") {
+    String s, x("ab");
+    for (int i = 0; i < 1000; i++) { s += x; s += 'c'; s += "de"; }
+    REQUIRE(s.length == 5000);
+    CHECK(strlen(s.cstr()) == 5000);
+    CHECK(s.startsWith("abcdeabcde"));
+    CHECK(s.endsWith("abcde"));
+    String n;
+    n += 42; n += ','; n += -7LL; n += ','; n += 2.5;
+    CHECK(is(n, "42,-7,2.5"));
+}
+
+TEST_CASE("String appended to itself", "[string]") {
+    String s("abc");
+    for (int i = 0; i < 6; i++) s += s;
+    CHECK(s.length == 192);
+    CHECK(s == String("abc").repeat(64));
+    String t("hello");
+    t += t.cstr() + 3;          // points into t
+    CHECK(is(t, "hellolo"));
+    String e;
+    e += e;
+    CHECK(is(e, ""));
+    e += (const char*)nullptr;
+    CHECK(is(e, ""));
+}
+
+TEST_CASE("String append keeps embedded zeros", "[string]") {
+    String z("a\0b", 3), s("x");
+    s += z;
+    s += '\0';
+    CHECK(s.length == 5);
+    CHECK(s.charAt(3) == 'b');
+    CHECK((s + z).length == 8);
+}
+
+TEST_CASE("String::reserve", "[string]") {
+    String s("abc");
+    s.reserve(100);
+    CHECK(is(s, "abc"));
+    const char* p = s.cstr();
+    for (int i = 0; i < 97; i++) s += 'x';
+    CHECK(s.cstr() == p);       // no reallocation
+    CHECK(s.length == 100);
+    s.reserve(1);               // never shrinks
+    CHECK(s.length == 100);
+    String e;
+    e.reserve(10);
+    CHECK(is(e, ""));
+}
+
+TEST_CASE("String moved from can be used again", "[string]") {
+    String a("some text");
+    String b = (String&&)a;
+    a += "new";
+    a.insert(0, '>');
+    CHECK(is(a, ">new"));
+    CHECK(is(b, "some text"));
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// itoa / utoa / ftoa / atoi / atou / atof
+// ──────────────────────────────────────────────────────────────────────────────
+
+TEST_CASE("itoa and utoa", "[string]") {
+    CHECK(is(itoa(0), "0"));
+    CHECK(is(itoa(42), "42"));
+    CHECK(is(itoa(-7), "-7"));
+    CHECK(is(itoa(9223372036854775807LL), "9223372036854775807"));
+    CHECK(is(itoa(-9223372036854775807LL - 1), "-9223372036854775808"));
+    CHECK(is(utoa(0), "0"));
+    CHECK(is(utoa(18446744073709551615ULL), "18446744073709551615"));
+}
+
+TEST_CASE("ftoa", "[string]") {
+    CHECK(is(ftoa(3.14159), "3.14"));
+    CHECK(is(ftoa(-2.5, 1), "-2.5"));
+    CHECK(is(ftoa(0.0), "0.00"));
+    CHECK(is(ftoa(-0.001), "0.00"));
+    CHECK(is(ftoa(-0.001, 3), "-0.001"));
+    CHECK(is(ftoa(1.999), "2.00"));
+    CHECK(is(ftoa(42.0, 0), "42"));
+    CHECK(is(ftoa(1e20, 0), "100000000000000000000"));
+    CHECK(is(ftoa(0.5f, 3), "0.500"));
+    CHECK(is(ftoa(NAN), "nan"));
+    CHECK(is(ftoa(INFINITY), "inf"));
+    CHECK(is(ftoa(-INFINITY), "-inf"));
+    CHECK(atof(ftoa(-12.75)) == -12.75);
+}
+
+TEST_CASE("atoi, atou and atof on a String", "[string]") {
+    CHECK(atoi(String("42")) == 42);
+    CHECK(atoi(String("  -17abc")) == -17);
+    CHECK(atoi(String("abc")) == 0);
+    CHECK(atoi(String()) == 0);
+    CHECK(atoi(String("99999999999")) == 2147483647);
+    CHECK(atoi(String("-99999999999999999999999")) == -2147483647 - 1);
+    CHECK(atou(String("18446744073709551615")) == 18446744073709551615ULL);
+    CHECK(atou(String("99999999999999999999999")) == 18446744073709551615ULL);
+    CHECK(atou(String(" +12")) == 12);
+    CHECK(atou(String("-5")) == 0);
+    CHECK(atou(String()) == 0);
+    CHECK(atof(String("-2.5e2xyz")) == -250.0);
+    CHECK(atof(String("nope")) == 0.0);
+    CHECK(atoi("12") == 12);    // libc's, on a C string
+    CHECK(atof("1.5") == 1.5);
 }

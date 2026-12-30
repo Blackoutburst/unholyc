@@ -1,0 +1,56 @@
+// Conversions between numbers and text. atoi / atof on a C string are libc's; the
+// overloads here take a String.
+
+/// Signed integer to decimal text
+String itoa(I64 v) {
+    I8 buf[20]
+    U32 at = 20
+    U64 u = v < 0 ? 0 - (U64)v : (U64)v
+    do {
+        buf[--at] = (I8)('0' + u % 10)
+        u /= 10
+    } while (u > 0)
+    if (v < 0) buf[--at] = '-'
+    return String(buf + at, 20 - at)
+}
+
+/// Unsigned integer to decimal text
+String utoa(U64 v) {
+    I8 buf[20]
+    U32 at = 20
+    do {
+        buf[--at] = (I8)('0' + v % 10)
+        v /= 10
+    } while (v > 0)
+    return String(buf + at, 20 - at)
+}
+
+/// Float to decimal text, rounded to a fixed number of decimals ("nan", "inf" and
+/// "-inf" for the values that have no digits)
+String ftoa(F64 v, U32 decimals = 2) {
+    if (v != v) return String("nan")
+    String s = String.format("%.*f", (I32)decimals, v)
+    // A negative value that rounds to zero is "0.00", not "-0.00"
+    if (s.startsWith("-") && strspn(s.cstr(), "-0.") == s.length) s.removeAt(0)
+    return s
+}
+
+/// Text to float; 0 when it does not start with a number
+F64 atof(String s) { return s.toF64() }
+
+/// Text to signed integer; 0 when it does not start with a number, clamped to I32
+I32 atoi(String s) {
+    I64 v = s.toI64()
+    if (v > 2147483647LL) return 2147483647
+    if (v < -2147483648LL) return (I32)-2147483648LL
+    return (I32)v
+}
+
+/// Text to unsigned integer; 0 when it is negative or does not start with a number,
+/// clamped to U64
+U64 atou(String s) {
+    const I8* p = s.cstr()
+    while (isspace((U8)*p)) p++
+    if (*p == '-') return 0
+    return strtoull(p, nullptr, 10)
+}

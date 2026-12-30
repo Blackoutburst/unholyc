@@ -40,10 +40,28 @@ class List {
         return *this
     }
 
+    /// Append by moving: a temporary, or `(T&&)x` to give x away
+    List& push(T&& value) {
+        if (count == cap) {
+            T moved = (T&&)value // value may live in this list
+            reserve(cap ? cap * 2 : 4)
+            new (items + count, UhcPlace{}) T((T&&)moved)
+        } else {
+            new (items + count, UhcPlace{}) T((T&&)value)
+        }
+        count++
+        return *this
+    }
+
     /// Insert before index (index == size() appends)
     List& insert(U64 index, const T& value) {
-        if (index > count) uhcPanic("List: index out of range")
         T copy = value
+        return insert(index, (T&&)copy)
+    }
+
+    List& insert(U64 index, T&& value) {
+        if (index > count) uhcPanic("List: index out of range")
+        T copy = (T&&)value
         if (count == cap) reserve(cap ? cap * 2 : 4)
         if (index == count) {
             new (items + count, UhcPlace{}) T((T&&)copy)
@@ -57,6 +75,7 @@ class List {
     }
 
     List& pushFront(const T& value) { return insert(0, value) }
+    List& pushFront(T&& value) { return insert(0, (T&&)value) }
 
     /// Remove and return the last element
     T pop() {
@@ -110,6 +129,13 @@ class List {
     /// Make room for n elements without growing again
     U0 reserve(U64 n) {
         if (n <= cap) return
+        if constexpr (__is_trivially_copyable(T)) {
+            T* grown = (T*)realloc((U0*)items, n * sizeof(T))
+            if (!grown) uhcPanic("List: out of memory")
+            items = grown
+            cap = n
+            return
+        }
         T* fresh = (T*)malloc(n * sizeof(T))
         if (!fresh) uhcPanic("List: out of memory")
         for (U64 i = 0; i < count; i++) {
@@ -153,16 +179,42 @@ class List {
         return 1
     }
 
-    /// Stable sort; before(a, b) is non-zero when a goes first
+    /// Stable sort, O(n log n); before(a, b) is non-zero when a goes first
     U0 sort(lambda before(T, T) -> U8) {
-        for (U64 i = 1; i < count; i++) {
-            T v = (T&&)items[i]
-            U64 j = i
-            while (j > 0 && before(v, items[j - 1])) {
-                items[j] = (T&&)items[j - 1]
-                j--
+        // Insertion sort in runs of 16, then merge neighbouring runs
+        for (U64 lo = 0; lo < count; lo += 16) {
+            U64 hi = lo + 16 < count ? lo + 16 : count
+            for (U64 i = lo + 1; i < hi; i++) {
+                if (!before(items[i], items[i - 1])) continue
+                T v = (T&&)items[i]
+                U64 j = i
+                do {
+                    items[j] = (T&&)items[j - 1]
+                    j--
+                } while (j > lo && before(v, items[j - 1]))
+                items[j] = (T&&)v
             }
-            items[j] = (T&&)v
         }
+        if (count <= 16) return
+        T* left = (T*)malloc(count * sizeof(T))
+        if (!left) uhcPanic("List: out of memory")
+        for (U64 width = 16; width < count; width *= 2) {
+            for (U64 lo = 0; lo + width < count; lo += width * 2) {
+                U64 mid = lo + width
+                U64 hi = mid + width < count ? mid + width : count
+                if (!before(items[mid], items[mid - 1])) continue // already in order
+                for (U64 i = 0; i < width; i++) new (left + i, UhcPlace{}) T((T&&)items[lo + i])
+                U64 l = 0
+                U64 r = mid
+                U64 at = lo
+                while (l < width && r < hi) {
+                    if (before(items[r], left[l])) items[at++] = (T&&)items[r++]
+                    else items[at++] = (T&&)left[l++]
+                }
+                while (l < width) items[at++] = (T&&)left[l++]
+                for (U64 i = 0; i < width; i++) left[i].~T()
+            }
+        }
+        free((U0*)left)
     }
 }

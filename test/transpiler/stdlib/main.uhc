@@ -128,6 +128,28 @@ I32 main() {
         return 1
     }
 
+    // --- number / text conversions, appending ---
+    String text = itoa(-42)
+    text += ','
+    text += utoa(18446744073709551615ULL)
+    String num = "123"
+    if (!text.equals("-42,18446744073709551615") || atoi(num) != 123 || atou(num) != 123 ||
+        atof(String("2.5")) != 2.5 || atoi("7") != 7 || !ftoa(-1.5).equals("-1.50") || !ftoa(2.25, 1 + 2).equals("2.250")) {
+        printf("FAIL: conversions, got %s\n", text.cstr())
+        return 1
+    }
+
+    // --- sort a big reversed list ---
+    List<I32> desc
+    for (I32 i = 0; i < 100000; i++) { desc.push(100000 - i) }
+    desc.sort() { (a, b) ->
+        return a < b
+    }
+    if (desc.first() != 1 || desc.last() != 100000 || desc[500] != 501) {
+        printf("FAIL: sort\n")
+        return 1
+    }
+
     printf("OK\n")
     return 0
 }
