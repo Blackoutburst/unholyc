@@ -2009,9 +2009,79 @@ static std::vector<Token> lowerToStringKw(const std::vector<Token>& t) {
 
 } // namespace cls
 
+// Namespaces that define a self struct (UHC `self { }`, or `struct It` in a generated
+// .hh), at any nesting depth. Only these expand a bare `Name` to `Name::It`; any other
+// namespace (e.g. `namespace __begin` in a C++ library header) only gets `Ns.x` → `Ns::x`.
+static std::unordered_set<std::string> g_selfNamespaces;
+
+namespace cls {
+
+// `for (Name n : range)` with a class or self struct type → `n` is a reference to the
+// element, like a parameter of that type. Bound through a const& like in lowerParams, so
+// ranges yielding temporaries still bind. `const Name n` stays a read-only reference.
+// Without braces the reference is declared by an `if (...; false) {} else` in front of the
+// statement, which keeps break / continue and an outer `else` working.
+static std::vector<Token> lowerRangeFor(const std::vector<Token>& t, const std::unordered_set<std::string>& local) {
+    std::vector<Token> o;
+    o.reserve(t.size() + 16);
+    Emitter em{o};
+    for (size_t i = 0; i < t.size();) {
+        auto plain = [&] { o.push_back(t[i]); i++; };
+        if (!isIdent(t[i], "for")) { plain(); continue; }
+        size_t open = nextReal(t, i + 1);
+        if (open >= t.size() || t[open].type != TK::LPAREN) { plain(); continue; }
+        size_t close = matchClose(t, open);
+        size_t typeB = nextReal(t, open + 1);
+        bool isConst = typeB < t.size() && isIdent(t[typeB], "const");
+        if (isConst) typeB = nextReal(t, typeB + 1);
+        if (close >= t.size() || typeB >= close || t[typeB].type != TK::IDENT ||
+            !(isClassName(t[typeB].value, local) || g_selfNamespaces.count(t[typeB].value))) {
+            plain(); continue;
+        }
+        size_t typeE = typeB + 1;
+        size_t name = nextReal(t, typeE);
+        if (name < close && isOp(t[name], "<")) {
+            size_t c = matchClose(t, name);
+            if (c >= close) { plain(); continue; }
+            typeE = c + 1;
+            name = nextReal(t, typeE);
+        }
+        size_t colon = name < close ? nextReal(t, name + 1) : close;
+        if (colon >= close || t[name].type != TK::IDENT || !isOp(t[colon], ":")) { plain(); continue; }
+
+        const std::string& n = t[name].value;
+        em.copy(t, i, open + 1);
+        em.line = t[typeB].line;
+        em.id("const"); em.sp();
+        em.copy(t, typeB, typeE); em.op("&"); em.sp();
+        em.id(isConst ? n : "__uhc_p_" + n);
+        em.copy(t, name + 1, close + 1);
+        i = close + 1;
+        if (isConst) continue;
+
+        size_t body = nextReal(t, close + 1);
+        bool braces = body < t.size() && t[body].type == TK::LBRACE;
+        if (braces) { em.copy(t, close + 1, body + 1); i = body + 1; em.line = t[body].line; }
+        else        { em.line = t[close].line; em.sp(); em.id("if"); em.sp(); em.tok(TK::LPAREN, "("); }
+        em.sp(); em.raw("[[maybe_unused]]"); em.sp();
+        em.copy(t, typeB, typeE); em.op("&"); em.sp(); em.id(n);
+        em.sp(); em.op("="); em.sp(); em.tok(TK::LPAREN, "(");
+        em.copy(t, typeB, typeE); em.op("&"); em.tok(TK::RPAREN, ")"); em.id("__uhc_p_" + n);
+        em.tok(TK::SEMICOLON, ";");
+        if (!braces) {
+            em.sp(); em.id("false"); em.tok(TK::RPAREN, ")"); em.sp();
+            em.tok(TK::LBRACE, "{"); em.tok(TK::RBRACE, "}"); em.sp(); em.id("else");
+        }
+    }
+    return o;
+}
+
+} // namespace cls
+
 static std::vector<Token> lowerClasses(const std::vector<Token>& tokens,
                                        std::unordered_set<std::string>& local) {
     auto a = cls::lowerBodies(cls::lowerSuper(cls::lowerToStringKw(tokens)), local);
+    a = cls::lowerRangeFor(a, local);
     if (local.empty() && g_classes.empty()) return a;
     auto b = cls::lowerRefs(a, local);
     return cls::lowerParams(b, local);
@@ -2020,11 +2090,6 @@ static std::vector<Token> lowerClasses(const std::vector<Token>& tokens,
 // Set by -ffreestanding: generated code must not need libc or the C++ standard library
 // (no <stdio.h>, no auto-generated toString), and the driver does not link libuhc.
 static bool g_freestanding = false;
-
-// Namespaces that define a self struct (UHC `self { }`, or `struct It` in a generated
-// .hh), at any nesting depth. Only these expand a bare `Name` to `Name::It`; any other
-// namespace (e.g. `namespace __begin` in a C++ library header) only gets `Ns.x` → `Ns::x`.
-static std::unordered_set<std::string> g_selfNamespaces;
 
 static std::unordered_set<std::string> collectSelfNamespaces(const std::vector<Token>& t) {
     std::unordered_set<std::string> out;
@@ -2562,10 +2627,17 @@ class Transpiler {
             : reg.argCTypes.size();
         for (size_t k = 0; k < paramCount; k++) {
             if (k > 0) out << ", ";
-            out << "auto";
-            if (k < eb.headerParams.size()) out << " " << eb.headerParams[k];
+            out << "auto&&";
+            if (k < eb.headerParams.size()) out << " __uhc_l_" << eb.headerParams[k];
         }
-        out << ") {" << transpileTokensToString(eb.bodyTokens) << "}";
+        out << ") {";
+        // Class / self struct arguments are references like any other parameter of such a
+        // type; everything else is a copy the body can change freely (uhc_loop_arg).
+        for (size_t k = 0; k < paramCount && k < eb.headerParams.size(); k++) {
+            const std::string& n = eb.headerParams[k];
+            out << " [[maybe_unused]] decltype(auto) " << n << " = uhc_loop_arg(__uhc_l_" << n << ");";
+        }
+        out << transpileTokensToString(eb.bodyTokens) << "}";
         return out.str();
     }
 
@@ -2927,6 +2999,17 @@ public:
         preamble << "#ifndef UHC_TOSTRING_DEFINED\n"
                  << "#define UHC_TOSTRING_DEFINED\n"
                  << "template<typename T> inline const char* uhc_tostring(const T&) { return \"[object]\"; }\n"
+                 << "#endif\n";
+        // Trailing lambda arguments: class types by reference, the rest by value.
+        // Compiler builtin only, so it works without any standard library header.
+        preamble << "#ifndef UHC_LOOP_ARG_DEFINED\n"
+                 << "#define UHC_LOOP_ARG_DEFINED\n"
+                 << "template<bool> struct uhc_when {};\n"
+                 << "template<> struct uhc_when<true> { using type = int; };\n"
+                 << "template<typename T, typename uhc_when<__is_class(T)>::type = 0> "
+                    "inline T& uhc_loop_arg(const T& v) { return const_cast<T&>(v); }\n"
+                 << "template<typename T, typename uhc_when<!__is_class(T)>::type = 0> "
+                    "inline T uhc_loop_arg(T v) { return v; }\n"
                  << "#endif\n";
 
         size_t i = 0;

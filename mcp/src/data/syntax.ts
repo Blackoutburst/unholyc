@@ -50,6 +50,10 @@ U0 increment(Counter c) {
 }
 \`\`\`
 
+The same goes for loops over classes and self structs: in \`for (Bullet b : bullets)\` and
+\`bullets.forEach() { (b) -> ... }\`, \`b\` is the element itself, not a copy.
+Primitives are copies. Assignment (\`Bullet c = bullets[0]\`) still copies.
+
 ## Header / Implementation Split
 \`\`\`uhc
 // mymodule.uhh — declarations only

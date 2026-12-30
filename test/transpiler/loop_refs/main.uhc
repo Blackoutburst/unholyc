@@ -1,0 +1,175 @@
+#include <stdio.h>
+#include <uhcstd.uhh>
+
+// Test: class / self struct elements are references in `for (T x : list)` and in trailing
+// lambdas; primitives are copies, and so is everything stored by value.
+
+I32 fails = 0
+
+U0 check(I32 got, I32 want, const I8* what) {
+    if (got == want) return
+    printf("FAIL %s: got %d, want %d\n", what, got, want)
+    fails++
+}
+
+class Bullet {
+    I32 n = 0
+    U0 update() { n++ }
+}
+
+// Counts copies: loops must make none
+class Tex {
+    I32 id = 0
+    constructor(I32 i) { this.id = i }
+    constructor(Tex other) { this.id = other.id; Tex.copies++ }
+    destructor() { id = 0 }
+    object { I32 copies = 0 }
+}
+
+class Box<T> {
+    T v
+}
+
+namespace Spot {
+    self { I32 x }
+    U0 bump(Spot s) { s.x++ }
+}
+
+// Loops outside main: class method, namespace function, template
+class Holder {
+    List<Bullet> items
+    List<Spot> spots
+    U0 update() {
+        for (Bullet b : items) b.update()
+        items.forEach() { (b) -> b.update() }
+        for (Spot s : spots) { s.x++ }
+    }
+}
+namespace Manager {
+    List<Bullet> items = List<Bullet>()
+    U0 update() {
+        for (Bullet b : items) { b.update() }
+        items.forEach() { (b) -> b.update() }
+    }
+}
+template<typename T>
+U0 updateBoxes(List<Box<T>> boxes) {
+    for (Box<T> b : boxes) { b.v++ }
+}
+
+// Yields temporaries: the loop variable must still bind
+class Temps {
+    I32 at = 0
+    Bullet operator*() { Bullet b; b.n = at; return b }
+    Temps& operator++() { at++; return *this }
+    U8 operator!=(Temps other) { return at != other.at }
+}
+class Range {
+    Temps begin() { Temps t; return t }
+    Temps end() { Temps t; t.at = 3; return t }
+}
+
+I32 main() {
+    List<Bullet> l
+    l.push(Bullet()).push(Bullet())
+
+    l.forEach() { (b) -> b.update() }
+    check(l[0].n + l[1].n, 2, "forEach")
+    for (Bullet b : l) { b.update() }
+    check(l[0].n + l[1].n, 4, "range-for")
+    for (Bullet b : l) b.update()
+    check(l[0].n + l[1].n, 6, "range-for without braces")
+    for (Bullet b : l)
+    {
+        b.update()
+    }
+    check(l[0].n + l[1].n, 8, "range-for, brace on its own line")
+    for (Bullet& b : l) { b.update() }
+    check(l[0].n + l[1].n, 10, "explicit reference")
+    I32 sum = 0
+    for (const Bullet b : l) sum += b.n
+    check(sum, 10, "const")
+
+    // break / continue / outer else around a brace-less body
+    I32 seen = 0
+    for (Bullet b : l) if (b.n > 0) { seen++; break }
+    check(seen, 1, "break")
+    if (seen == 0) for (Bullet b : l) b.update()
+    else seen = 5
+    check(seen, 5, "outer else")
+    for (Bullet b : l) for (Bullet c : l) if (&b != &c) seen++
+    check(seen, 7, "nested")
+
+    // Inside a lambda body, and a lambda inside a loop
+    l.forEach() { (b) ->
+        for (Bullet c : l) { c.update() }
+    }
+    check(l[0].n, 7, "loop in lambda")
+    for (Bullet b : l) { l.forEach() { (c) -> c.n = b.n } }
+    check(l[1].n, 7, "lambda in loop")
+
+    // Storage is still by value
+    Bullet stored = l[0]
+    stored.update()
+    check(l[0].n, 7, "assignment copies")
+
+    // Primitives are copies
+    List<I32> nums
+    nums.push(1).push(2)
+    nums.forEach() { (n) -> n += 10 }
+    for (I32 n : nums) { n += 10 }
+    check(nums[0] + nums[1], 3, "primitives")
+
+    // No element is copied or destroyed
+    List<Tex> texs
+    texs.push(Tex(7))
+    Tex.copies = 0
+    texs.forEach() { (t) -> check(t.id, 7, "tex id") }
+    for (Tex t : texs) { check(t.id, 7, "tex id") }
+    check(Tex.copies, 0, "copies")
+
+    List<Box<I32>> boxes
+    Box<I32> box = { 1 }
+    boxes.push(box)
+    for (Box<I32> b : boxes) { b.v++ }
+    boxes.forEach() { (b) -> b.v++ }
+    check(boxes[0].v, 3, "template class")
+
+    updateBoxes(boxes)
+    check(boxes[0].v, 4, "template function")
+
+    List<Spot> spots
+    Spot s = { 1 }
+    spots.push(s)
+    for (Spot p : spots) { Spot.bump(p) }
+    for (Spot p : spots) p.x++
+    spots.forEach() { (p) -> Spot.bump(p) }
+    check(spots[0].x, 4, "self struct")
+
+    Holder h
+    h.items.push(Bullet())
+    h.spots.push(s)
+    h.update()
+    check(h.items[0].n, 2, "loops in a method")
+    check(h.spots[0].x, 2, "self struct loop in a method")
+    Manager.items.push(Bullet())
+    Manager.update()
+    check(Manager.items[0].n, 2, "loops in a namespace function")
+
+    Range range
+    sum = 0
+    for (Bullet b : range) { b.update(); sum += b.n }
+    check(sum, 6, "temporaries")
+
+    // HashMap: values are references, keys are copies
+    HashMap<String, Bullet> m
+    m.put("a", Bullet())
+    m.forEach() { (k, v) ->
+        k = "changed"
+        v.update()
+    }
+    check(m.get("a")->n, 1, "map value")
+
+    if (!fails) printf("loop_refs ok\n")
+    return fails
+}

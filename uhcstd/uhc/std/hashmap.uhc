@@ -138,8 +138,14 @@ class HashMap {
             if (other.hashes[i]) put(other.slots[i].key, other.slots[i].value)
     }
 
+    /// Call block on every entry. A class-typed value is a reference to the stored one;
+    /// the key is a copy, since changing it in place would break the table.
     U0 forEach(lambda block(K, V) -> U0) {
-        for (U64 i = 0; i < cap; i++) if (hashes[i]) block(slots[i].key, slots[i].value)
+        for (U64 i = 0; i < cap; i++) {
+            if (!hashes[i]) continue
+            K key = slots[i].key
+            block(key, slots[i].value)
+        }
     }
 
     HashMapIterator<K, V> begin() {

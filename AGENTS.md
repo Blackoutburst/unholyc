@@ -99,7 +99,9 @@ forEach(nums, 5) { (n) ->
 
 Works anywhere inside a function body — for top-level functions, namespace-scoped functions (`HashMap.forEach(m) { (k, v) -> ... }`), and cross-file. The transpiler pre-scans `.uhh` source headers and compiled `.hh` headers to register lambda-accepting functions before transpiling call sites.
 
-Every trailing lambda is emitted in place as an inline C++ lambda capturing by reference (`[&](auto n) { ... }`). The body can therefore read and modify any local or parameter of the enclosing function, whatever its type, and call anything visible at the call site. This is safe because the callee only invokes the block synchronously.
+Every trailing lambda is emitted in place as an inline C++ lambda capturing by reference (`[&](auto&& __uhc_l_n) { decltype(auto) n = uhc_loop_arg(__uhc_l_n); ... }`). Arguments of class / struct type are references to what the callee passed (so `list.forEach() { (b) -> b.update() }` updates the elements); primitives, enums and pointers are copies. `HashMap.forEach` passes a copy of the key. The body can therefore read and modify any local or parameter of the enclosing function, whatever its type, and call anything visible at the call site. This is safe because the callee only invokes the block synchronously.
+
+Likewise `for (Name n : range)` with a class or self struct type makes `n` a reference to the element (`cls::lowerRangeFor`; `const Name n` is a read-only reference). Do not grow a list while looping over it: the reference would dangle. Locals, fields and list elements are still stored by value (`B c = list[0]` copies). Covered by `test/transpiler/loop_refs`.
 
 Stored lambdas (`lambda x = ...`) and lambdas with non-void return types are not supported.
 
